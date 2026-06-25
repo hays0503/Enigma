@@ -71,6 +71,7 @@ namespace EnigmaMod.Patches
             if (!DecryptionRegistry.IsDecrypted(messageId))
             {
                 DecryptionRegistry.StartDecryption(messageId, ciphertext.Length, ciphertext, rawText);
+                TypewriterAudio.Play();
 
                 int revealed = DecryptionRegistry.GetProgress(messageId);
                 ctx.LastRevealed = revealed;
@@ -106,6 +107,7 @@ namespace EnigmaMod.Patches
             Debug.Log($"{LogTag}.OnStopped: cleaning up context for instance {__instance.GetHashCode()}");
             RemoveUpdateListener(__instance);
             activeContexts.Remove(__instance);
+            TypewriterAudio.Stop();
         }
 
         private static DecryptionContext GetOrCreateContext(RadioStory story, string messageId)
