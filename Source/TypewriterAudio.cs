@@ -12,6 +12,8 @@ namespace EnigmaMod
         private static GameObject go;
         private static AudioClip cachedClip;
         private static bool isLoading;
+        private static bool hasPlayed;
+        private static bool shouldPlayWhenLoaded;
         private static string cachedPath;
 
         private const string LogTag = "[EnigmaMod] TypewriterAudio";
@@ -29,17 +31,15 @@ namespace EnigmaMod
 
         public static void Play()
         {
-            if (source != null && source.isPlaying)
-            {
-                Debug.Log($"{LogTag}.Play: already playing");
+            if (hasPlayed)
                 return;
-            }
 
             if (cachedClip != null)
             {
                 EnsureSourceExists();
                 source.clip = cachedClip;
                 source.Play();
+                hasPlayed = true;
                 Debug.Log($"{LogTag}.Play: playing cached clip ({cachedClip.length:F2}s)");
                 return;
             }
@@ -58,6 +58,7 @@ namespace EnigmaMod
             }
 
             EnsureSourceExists();
+            shouldPlayWhenLoaded = true;
             string url = "file:///" + path.Replace('\\', '/');
             Debug.Log($"{LogTag}.Play: starting async load from '{url}'");
             isLoading = true;
@@ -66,6 +67,8 @@ namespace EnigmaMod
 
         public static void Stop()
         {
+            shouldPlayWhenLoaded = false;
+            hasPlayed = false;
             if (source != null && source.isPlaying)
             {
                 source.Stop();
@@ -96,9 +99,17 @@ namespace EnigmaMod
             }
 
             cachedClip = clip;
-            source.clip = clip;
-            source.Play();
-            Debug.Log($"{LogTag}.OnClipLoaded: loaded and playing ({clip.length:F2}s)");
+            if (shouldPlayWhenLoaded)
+            {
+                source.clip = clip;
+                source.Play();
+                hasPlayed = true;
+                Debug.Log($"{LogTag}.OnClipLoaded: loaded and playing ({clip.length:F2}s)");
+            }
+            else
+            {
+                Debug.Log($"{LogTag}.OnClipLoaded: loaded but window was closed, caching clip for later");
+            }
         }
 
         private class AudioLoadCoroutine : MonoBehaviour
