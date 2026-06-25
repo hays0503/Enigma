@@ -49,7 +49,17 @@ namespace EnigmaMod
 
             EnsureSourceExists();
 
-            byte[] bytes = File.ReadAllBytes(path);
+            byte[] bytes;
+            try
+            {
+                bytes = File.ReadAllBytes(path);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"{LogTag}.Play: failed to read file — {e.Message}");
+                return;
+            }
+
             AudioClip clip = ParseWav(bytes);
             if (clip == null)
             {
