@@ -1,15 +1,18 @@
 using System;
 using System.IO;
+using DWS.Common.InjectionFramework;
+using UBOAT.Game.Core;
+using UBOAT.Game.Core.Mods;
+using UBOAT.Game.Scene.Audio;
 using UnityEngine;
 
 namespace EnigmaMod
 {
     public static class TypewriterAudio
     {
-        private static AudioSource source;
+        private static DeepAudioSource source;
         private static GameObject go;
         private static AudioClip cachedClip;
-        private static bool hasPlayed;
         private static string cachedPath;
 
         private const string LogTag = "[EnigmaMod] TypewriterAudio";
@@ -19,23 +22,32 @@ namespace EnigmaMod
             if (cachedPath != null)
                 return cachedPath;
 
+            var modManager = ScriptableObjectSingleton.LoadSingleton<ModManager>();
+            if (modManager != null)
+            {
+                var mod = modManager.GetMod(typeof(TypewriterAudio).Assembly);
+                if (mod != null)
+                {
+                    cachedPath = Path.Combine(mod.Path, "Source", "Media", "typewriter-sound-of-typing.wav");
+                    Debug.Log($"{LogTag}.GetAudioPath: '{cachedPath}' (exists={File.Exists(cachedPath)})");
+                    return cachedPath;
+                }
+            }
+
             string gameRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             cachedPath = Path.Combine(gameRoot, "Mods", "Enigma", "Source", "Media", "typewriter-sound-of-typing.wav");
-            Debug.Log($"{LogTag}.GetAudioPath: '{cachedPath}' (exists={File.Exists(cachedPath)})");
+            Debug.Log($"{LogTag}.GetAudioPath: '{cachedPath}' (fallback, exists={File.Exists(cachedPath)})");
             return cachedPath;
         }
 
         public static void Play()
         {
-            if (hasPlayed)
-                return;
+            EnsureSourceExists();
 
             if (cachedClip != null)
             {
-                EnsureSourceExists();
                 source.clip = cachedClip;
                 source.Play();
-                hasPlayed = true;
                 Debug.Log($"{LogTag}.Play: playing cached clip ({cachedClip.length:F2}s)");
                 return;
             }
@@ -70,13 +82,11 @@ namespace EnigmaMod
             cachedClip = clip;
             source.clip = clip;
             source.Play();
-            hasPlayed = true;
             Debug.Log($"{LogTag}.Play: loaded and playing ({clip.length:F2}s, {clip.channels}ch, {clip.frequency}Hz)");
         }
 
         public static void Stop()
         {
-            hasPlayed = false;
             if (source != null && source.isPlaying)
             {
                 source.Stop();
@@ -86,15 +96,27 @@ namespace EnigmaMod
 
         private static void EnsureSourceExists()
         {
-            if (go != null)
+            if (go != null && source != null)
                 return;
 
             go = new GameObject("EnigmaTypewriterAudio");
             GameObject.DontDestroyOnLoad(go);
-            source = go.AddComponent<AudioSource>();
+
+            var audioController = ScriptableObjectSingleton.LoadSingleton<AudioController>();
+
+            source = go.AddComponent<DeepAudioSource>();
+            source.Awake();
             source.playOnAwake = false;
             source.loop = false;
-            Debug.Log($"{LogTag}.EnsureSourceExists: created GameObject + AudioSource");
+            source.spatialBlend = 0f;
+            source.ignoreGlobalPitchScale = true;
+            source.bypassEffects = true;
+            source.volume = 1f;
+
+            if (audioController != null)
+                source.outputAudioMixerGroup = audioController.UserInterfaceMixerGroup;
+
+            Debug.Log($"{LogTag}.EnsureSourceExists: created GameObject + DeepAudioSource with UserInterfaceMixerGroup");
         }
 
         private static AudioClip ParseWav(byte[] bytes)

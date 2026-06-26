@@ -22,6 +22,7 @@ namespace EnigmaMod.Patches
         {
             public string MessageId;
             public int LastRevealed;
+            public bool SoundStarted;
         }
 
         private static readonly Dictionary<RadioStory, DecryptionContext> activeContexts = new Dictionary<RadioStory, DecryptionContext>();
@@ -70,8 +71,12 @@ namespace EnigmaMod.Patches
 
             if (!DecryptionRegistry.IsDecrypted(messageId))
             {
-                DecryptionRegistry.StartDecryption(messageId, ciphertext.Length, ciphertext, rawText);
-                TypewriterAudio.Play();
+                if (!ctx.SoundStarted)
+                {
+                    DecryptionRegistry.StartDecryption(messageId, ciphertext.Length, ciphertext, rawText);
+                    TypewriterAudio.Play();
+                    ctx.SoundStarted = true;
+                }
 
                 int revealed = DecryptionRegistry.GetProgress(messageId);
                 ctx.LastRevealed = revealed;
