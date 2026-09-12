@@ -1,10 +1,14 @@
 {
-    "name": "Enigma Cipher",
-    "version": "1.0.0",
-    "description": "Adds visual Enigma-style encryption to German messages. Ciphertext is shown above decrypted text in the journal and radio operator view.",
-    "author": "Modder",
-    "supportedGameVersions": [],
-    "assemblyName": "EnigmaMod",
-    "permissions": ["Reflection"],
-    "steamFileId": 0
+  "name": "Enigma Cipher",
+  "version": "1.0.0",
+  "description": "Adds visual Enigma-style encryption to German messages. Ciphertext is shown above decrypted text in the journal and radio operator view.",
+  "author": "Modder",
+  "supportedGameVersions": [
+    "2026.1 patch 21"
+  ],
+  "assemblyName": "EnigmaMod",
+  "permissions": [
+    "Reflection"
+  ],
+  "steamFileId": 3752406265
 }

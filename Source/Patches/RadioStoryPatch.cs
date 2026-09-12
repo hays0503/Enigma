@@ -15,18 +15,23 @@ using UnityEngine;
 
 namespace EnigmaMod.Patches
 {
-    [HarmonyPatch(typeof(RadioStory))]
+    [HarmonyPatch]
     internal static class RadioStoryPatch
     {
         private class DecryptionContext
         {
             public string MessageId;
+            public string Ciphertext;
             public int LastRevealed;
-            public bool SoundStarted;
+            public int DisplayedChars;
+            public long LastRefreshTick;
+            public string KeyInfo;
         }
 
         private static readonly Dictionary<RadioStory, DecryptionContext> activeContexts = new Dictionary<RadioStory, DecryptionContext>();
-        private static bool updateListenerRegistered;
+        // ExecutionQueue пересоздаётся при смене сцены — трекаем инстанс, а не булев флаг,
+        // иначе после загрузки сейва слушатель навсегда "зарегистрирован" в мёртвой очереди.
+        private static ExecutionQueue registeredQueue;
 
         private static readonly FieldInfo ContentsOverrideField = AccessTools.Field(typeof(RadioStory), "contentsOverride");
         private static readonly MethodInfo OnUpdatedMethod = AccessTools.Method(typeof(Story), "OnUpdated");
@@ -35,7 +40,7 @@ namespace EnigmaMod.Patches
 
         private const string LogTag = "[EnigmaMod] RadioStoryPatch";
 
-        [HarmonyPatch("GetFormattedMessageContents")]
+        [HarmonyPatch(typeof(RadioStory), "GetFormattedMessageContents")]
         [HarmonyPostfix]
         private static void OnGetFormattedMessageContents(ref LocalizedString __result, IMessage message, RadioStory __instance)
         {
@@ -61,21 +66,47 @@ namespace EnigmaMod.Patches
 
             string rawText = __result;
             string preprocessed = MessagePreprocessor.Preprocess(rawText);
-            string ciphertext = CaesarCipher.Encrypt(preprocessed);
-            string grouped = MessagePreprocessor.FormatCiphertext(ciphertext);
-
             string messageId = PatchHelper.CreateMessageId(message);
             var ctx = GetOrCreateContext(__instance, messageId);
+
+            string ciphertext;
+            if (ctx.Ciphertext != null && !DecryptionRegistry.IsDecrypted(messageId))
+            {
+                ciphertext = ctx.Ciphertext;
+                Debug.Log($"{LogTag}.GetFormattedMessageContents: ciphertext from ctx cache, len={ciphertext.Length}");
+            }
+            else
+            {
+                var daily = DailyKey.ForDate(message.Date.Year, message.Date.Month, message.Date.Day);
+                var key = daily.ToEnigmaKey();
+                string positions = DailyKey.PositionsForMessage(messageId, key.RotorCount);
+
+                ciphertext = DecryptionRegistry.GetCiphertext(messageId);
+                if (ciphertext == null)
+                {
+                    Debug.Log($"{LogTag}.GetFormattedMessageContents: ciphertext from re-encrypt");
+                    var state = EnigmaCipherEngine.CreateState(key, positions);
+                    ciphertext = EnigmaCipherEngine.Process(preprocessed, state);
+                }
+                else
+                {
+                    Debug.Log($"{LogTag}.GetFormattedMessageContents: ciphertext from registry, len={ciphertext.Length}");
+                }
+
+                ctx.KeyInfo = EnigmaKeyDescription.Get(key, positions);
+                ctx.Ciphertext = ciphertext;
+            }
+
+            string grouped = MessagePreprocessor.FormatCiphertext(ciphertext);
 
             Debug.Log($"{LogTag}.GetFormattedMessageContents: rawLen={rawText?.Length ?? 0}, preprocessedLen={preprocessed?.Length ?? 0}, ciphertextLen={ciphertext?.Length ?? 0}, messageId='{messageId}'");
 
             if (!DecryptionRegistry.IsDecrypted(messageId))
             {
-                if (!ctx.SoundStarted)
+                if (DecryptionRegistry.GetState(messageId) == null)
                 {
                     DecryptionRegistry.StartDecryption(messageId, ciphertext.Length, ciphertext, rawText);
-                    TypewriterAudio.Play();
-                    ctx.SoundStarted = true;
+                    TypewriterAudio.PlayStart();
                 }
 
                 int revealed = DecryptionRegistry.GetProgress(messageId);
@@ -86,8 +117,9 @@ namespace EnigmaMod.Patches
 
                 int plainRevealed = PatchHelper.GetRevealedPlaintextChars(messageId);
                 string revealedText = (rawText ?? "").Substring(0, Math.Min(plainRevealed, rawText?.Length ?? 0));
+                ctx.DisplayedChars = plainRevealed;
 
-                __result = LocalizedString.CreateUnlocalized(BuildDecryptionView(radiomanName, revealed, ciphertext.Length, revealedText, messageId));
+                __result = LocalizedString.CreateUnlocalized(BuildDecryptionView(radiomanName, revealed, ciphertext.Length, revealedText, messageId, grouped, ctx.KeyInfo));
 
                 RegisterUpdateListener(__instance);
             }
@@ -98,14 +130,15 @@ namespace EnigmaMod.Patches
 
                 if (plaintext != null)
                 {
+                    string keyInfo = ctx.KeyInfo ?? "";
                     __result = LocalizedString.CreateUnlocalized(
-                        $"==== {Localization.GetDecryptedLabel()} ====\n{plaintext}"
+                        $"{keyInfo}==== {Localization.GetDecryptedLabel()} ====\n{plaintext}"
                     );
                 }
             }
         }
 
-        [HarmonyPatch("OnStopped")]
+        [HarmonyPatch(typeof(RadioStory), "OnStopped")]
         [HarmonyPostfix]
         private static void OnStopped(RadioStory __instance)
         {
@@ -119,11 +152,18 @@ namespace EnigmaMod.Patches
         {
             if (activeContexts.TryGetValue(story, out var ctx))
             {
-                ctx.MessageId = messageId;
+                if (ctx.MessageId != messageId)
+                {
+                    ctx.MessageId = messageId;
+                    ctx.Ciphertext = null;
+                    ctx.LastRevealed = -1;
+                    ctx.DisplayedChars = 0;
+                    ctx.LastRefreshTick = 0;
+                }
                 return ctx;
             }
 
-            ctx = new DecryptionContext { MessageId = messageId, LastRevealed = -1 };
+            ctx = new DecryptionContext { MessageId = messageId, LastRevealed = -1, Ciphertext = null, DisplayedChars = 0, LastRefreshTick = 0 };
             activeContexts[story] = ctx;
             return ctx;
         }
@@ -163,8 +203,33 @@ namespace EnigmaMod.Patches
             int progress = DecryptionRegistry.GetProgress(ctx.MessageId);
             if (progress != ctx.LastRevealed)
             {
-                Debug.Log($"{LogTag}.UpdateDecryption: progress changed {ctx.LastRevealed} → {progress}");
                 ctx.LastRevealed = progress;
+            }
+
+            int targetChars = PatchHelper.GetRevealedPlaintextChars(ctx.MessageId);
+
+            if (EnigmaConfig.Current.PerCharAnimation)
+            {
+                if (ctx.DisplayedChars < targetChars)
+                {
+                    ctx.DisplayedChars++;
+                    TypewriterAudio.PlayTick();
+
+                    long now = DateTime.UtcNow.Ticks;
+                    if (now - ctx.LastRefreshTick >= 500000)
+                    {
+                        ctx.LastRefreshTick = now;
+                        RefreshRadioDisplay(activeStory, ctx);
+                    }
+                    else if (ctx.DisplayedChars % 5 == 1)
+                    {
+                        Debug.Log($"{LogTag}.UpdateDecryption: throttled refresh (skip), displayedChars={ctx.DisplayedChars}/{targetChars}, elapsedMs={(now - ctx.LastRefreshTick) / 10000}");
+                    }
+                }
+            }
+            else if (targetChars > ctx.DisplayedChars)
+            {
+                ctx.DisplayedChars = targetChars;
                 RefreshRadioDisplay(activeStory, ctx);
             }
         }
@@ -178,14 +243,17 @@ namespace EnigmaMod.Patches
             }
 
             string plaintext = DecryptionRegistry.GetPlaintext(ctx.MessageId);
+            ctx.DisplayedChars = plaintext?.Length ?? 0;
             Debug.Log($"{LogTag}.ShowDecryptedAndCleanup: showing DECRYPTED, plaintextLen={plaintext?.Length ?? 0}");
 
+            string keyInfo = ctx.KeyInfo ?? "";
             var newContents = LocalizedString.CreateUnlocalized(
-                $"==== {Localization.GetDecryptedLabel()} ====\n{plaintext}"
+                $"{keyInfo}==== {Localization.GetDecryptedLabel()} ====\n{plaintext}"
             );
             ContentsOverrideField.SetValue(story, newContents);
             OnUpdatedMethod.Invoke(story, null);
             PatchHelper.ShowNotification();
+            TypewriterAudio.PlayComplete();
             RemoveUpdateListener(story);
         }
 
@@ -209,33 +277,42 @@ namespace EnigmaMod.Patches
             int revealed = DecryptionRegistry.GetProgress(ctx.MessageId);
             string radiomanName = GetRadiomanName(story);
 
-            int plainRevealed = PatchHelper.GetRevealedPlaintextChars(ctx.MessageId);
-            string revealedText = (plaintext ?? "").Substring(0, Math.Min(plainRevealed, plaintext?.Length ?? 0));
+            int displayedChars = Math.Min(ctx.DisplayedChars, plaintext?.Length ?? 0);
+            string revealedText = (plaintext ?? "").Substring(0, displayedChars);
 
-            Debug.Log($"{LogTag}.RefreshRadioDisplay: updating display — revealed={revealed}/{totalChars}, radioman='{radiomanName}'");
+            Debug.Log($"{LogTag}.RefreshRadioDisplay: updating display — revealed={revealed}/{totalChars}, displayed={displayedChars}, radioman='{radiomanName}'");
 
-            var newContents = LocalizedString.CreateUnlocalized(BuildDecryptionView(radiomanName, revealed, totalChars, revealedText, ctx.MessageId));
+            var newContents = LocalizedString.CreateUnlocalized(BuildDecryptionView(radiomanName, revealed, totalChars, revealedText, ctx.MessageId, MessagePreprocessor.FormatCiphertext(ciphertext), ctx.KeyInfo ?? ""));
             ContentsOverrideField.SetValue(story, newContents);
             OnUpdatedMethod.Invoke(story, null);
         }
 
-        private static string BuildDecryptionView(string radiomanName, int revealed, int totalChars, string revealedText, string messageId)
+        private static string BuildDecryptionView(string radiomanName, int revealed, int totalChars, string revealedText, string messageId, string groupedCiphertext, string keyInfo)
         {
             var sb = new StringBuilder();
             sb.Append($"==== {radiomanName} ====\n");
+            if (!string.IsNullOrEmpty(keyInfo))
+            {
+                sb.Append(keyInfo);
+            }
+            if (!string.IsNullOrEmpty(groupedCiphertext))
+            {
+                sb.Append($"<color=#888888><size=75%>{groupedCiphertext}</size></color>\n");
+            }
             sb.Append(PatchHelper.BuildProgressBar(revealed, totalChars, 24));
             int percent = revealed * 100 / Math.Max(totalChars, 1);
-            sb.Append($"  {percent}%\n");
-            sb.Append(new string('=', 28));
-            sb.Append($"\n{Localization.GetDecryptingLabel()}: {revealed}/{totalChars}\n\n");
-            sb.Append(revealedText);
-            sb.Append("<color=#00ff00>|</color>");
+            sb.Append($"  {percent}%");
 
             string remaining = PatchHelper.FormatRemainingTime(DecryptionRegistry.GetEstimatedTimeRemaining(messageId));
             if (!string.IsNullOrEmpty(remaining))
             {
-                sb.Append($"\n<color=#888888>{remaining}</color>");
+                sb.Append($"  <color=#888888>{remaining}</color>");
             }
+            sb.Append("\n");
+            sb.Append(new string('=', 28));
+            sb.Append($"\n{Localization.GetDecryptingLabel()}: {revealed}/{totalChars}\n\n");
+            sb.Append(revealedText);
+            sb.Append("<color=#00ff00>|</color>");
 
             return sb.ToString();
         }
@@ -250,28 +327,34 @@ namespace EnigmaMod.Patches
 
         private static void RegisterUpdateListener(RadioStory story)
         {
-            if (updateListenerRegistered)
+            var eq = ScriptableObjectSingleton.LoadSingleton<ExecutionQueue>();
+            if (eq == null)
+            {
+                Debug.LogError($"{LogTag}.RegisterUpdateListener: ExecutionQueue is null!");
+                return;
+            }
+
+            if (registeredQueue != null && ReferenceEquals((object)eq, (object)registeredQueue))
             {
                 Debug.Log($"{LogTag}.RegisterUpdateListener: already registered");
                 return;
             }
 
-            var eq = ScriptableObjectSingleton.LoadSingleton<ExecutionQueue>();
-            if (eq != null)
+            if (registeredQueue != null)
             {
-                eq.AddUpdateListener(UpdateDecryption);
-                updateListenerRegistered = true;
-                Debug.Log($"{LogTag}.RegisterUpdateListener: registered UpdateDecryption listener");
+                // обе очереди живы, но разные — снимаем со старой (уничтоженная сравнится с null через Unity-перегрузку)
+                try { registeredQueue.RemoveUpdateListener(UpdateDecryption); } catch (Exception e) { Debug.LogWarning($"{LogTag}.RegisterUpdateListener: stale queue remove failed — {e.Message}"); }
+                Debug.Log($"{LogTag}.RegisterUpdateListener: ExecutionQueue instance changed, re-registering");
             }
-            else
-            {
-                Debug.LogError($"{LogTag}.RegisterUpdateListener: ExecutionQueue is null!");
-            }
+
+            eq.AddUpdateListener(UpdateDecryption);
+            registeredQueue = eq;
+            Debug.Log($"{LogTag}.RegisterUpdateListener: registered UpdateDecryption listener");
         }
 
         private static void RemoveUpdateListener(RadioStory story)
         {
-            if (!updateListenerRegistered)
+            if (registeredQueue == null)
             {
                 Debug.Log($"{LogTag}.RemoveUpdateListener: not registered, nothing to remove");
                 return;
@@ -294,16 +377,12 @@ namespace EnigmaMod.Patches
             }
 
             var eq = ScriptableObjectSingleton.LoadSingleton<ExecutionQueue>();
-            if (eq != null)
+            if (eq != null && ReferenceEquals((object)eq, (object)registeredQueue))
             {
                 eq.RemoveUpdateListener(UpdateDecryption);
-                updateListenerRegistered = false;
                 Debug.Log($"{LogTag}.RemoveUpdateListener: removed UpdateDecryption listener");
             }
-            else
-            {
-                Debug.LogError($"{LogTag}.RemoveUpdateListener: ExecutionQueue is null!");
-            }
+            registeredQueue = null;
         }
     }
 }

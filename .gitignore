@@ -3,3 +3,8 @@
 *.dll.mdb
 [Bb]in/
 [Rr]oslyn/
+
+# Built asset bundle (rebuilt via Build/Build Enigma Bundle in the TestUI project)
+Bundles/
+# Per-install user config (EnigmaConfig reads/writes it; default is generated when missing)
+config.json

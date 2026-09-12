@@ -63,6 +63,7 @@ namespace EnigmaMod
                 { '4', "VIER" },
                 { '5', "FUENF" },
                 { '6', "SECHS" },
+                { '7', "SIEBEN" },
                 { '8', "ACHT" },
                 { '9', "NEUN" },
             },

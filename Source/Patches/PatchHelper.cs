@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using DWS.Common.InjectionFramework;
 using HarmonyLib;
+using EnigmaMod;
 using UBOAT.Game.Sandbox.Messages;
 using UBOAT.Game.Scene.Entities;
 using UBOAT.Game.UI;
@@ -36,9 +37,7 @@ namespace EnigmaMod.Patches
 
         internal static PlayerShip GetPlayerShip()
         {
-            var ship = AccessTools.Field(typeof(Entity), "playerShip").GetValue(null) as PlayerShip;
-            Debug.Log($"{LogTag}.GetPlayerShip: {(ship != null ? $"found (country={ship.Country?.CountryCode ?? "null"})" : "null")}");
-            return ship;
+            return AccessTools.Field(typeof(Entity), "playerShip").GetValue(null) as PlayerShip;
         }
 
         internal static bool ShouldEncrypt(IMessage message, PlayerShip playerShip, string source)
@@ -117,10 +116,10 @@ namespace EnigmaMod.Patches
                 return "";
 
             if (time.TotalHours >= 1)
-                return $"~{time.Hours}h {time.Minutes}m";
+                return $"~{time.Hours}{Localization.GetHoursLabel()} {time.Minutes}{Localization.GetMinutesLabel()}";
             if (time.TotalMinutes >= 1)
-                return $"~{time.Minutes}m {time.Seconds}s";
-            return $"~{time.Seconds}s";
+                return $"~{time.Minutes}{Localization.GetMinutesLabel()} {time.Seconds}{Localization.GetSecondsLabel()}";
+            return $"~{time.Seconds}{Localization.GetSecondsLabel()}";
         }
 
         internal static string CreateMessageId(IMessage message)

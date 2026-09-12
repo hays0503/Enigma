@@ -62,6 +62,7 @@ namespace EnigmaMod
                 sb.Append(ProcessDigitRun(digitRun.ToString(), rules));
 
             string result = sb.ToString();
+            result = TransliterateCyrillic(result);
             Debug.Log($"[EnigmaMod] Preprocess: outputLen={result.Length}, outputPreview='{Truncate(result, 60)}'");
             return result;
         }
@@ -115,6 +116,65 @@ namespace EnigmaMod
         private static string Truncate(string s, int max)
         {
             return s.Length <= max ? s : s.Substring(0, max) + "...";
+        }
+
+        private static string TransliterateCyrillic(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return text;
+
+            var sb = new StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                if (c == 'Ё')
+                {
+                    sb.Append("YO");
+                }
+                else if (c >= 'А' && c <= 'Я')
+                {
+                    switch (c)
+                    {
+                        case 'А': sb.Append('A'); break;
+                        case 'Б': sb.Append('B'); break;
+                        case 'В': sb.Append('V'); break;
+                        case 'Г': sb.Append('G'); break;
+                        case 'Д': sb.Append('D'); break;
+                        case 'Е': sb.Append('E'); break;
+                        case 'Ж': sb.Append("ZH"); break;
+                        case 'З': sb.Append('Z'); break;
+                        case 'И': sb.Append('I'); break;
+                        case 'Й': sb.Append('Y'); break;
+                        case 'К': sb.Append('K'); break;
+                        case 'Л': sb.Append('L'); break;
+                        case 'М': sb.Append('M'); break;
+                        case 'Н': sb.Append('N'); break;
+                        case 'О': sb.Append('O'); break;
+                        case 'П': sb.Append('P'); break;
+                        case 'Р': sb.Append('R'); break;
+                        case 'С': sb.Append('S'); break;
+                        case 'Т': sb.Append('T'); break;
+                        case 'У': sb.Append('U'); break;
+                        case 'Ф': sb.Append('F'); break;
+                        case 'Х': sb.Append("KH"); break;
+                        case 'Ц': sb.Append("TS"); break;
+                        case 'Ч': sb.Append("CH"); break;
+                        case 'Ш': sb.Append("SH"); break;
+                        case 'Щ': sb.Append("SHCH"); break;
+                        case 'Ъ': break;
+                        case 'Ы': sb.Append('Y'); break;
+                        case 'Ь': break;
+                        case 'Э': sb.Append('E'); break;
+                        case 'Ю': sb.Append("YU"); break;
+                        case 'Я': sb.Append("YA"); break;
+                        default: sb.Append(c); break;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
         }
     }
 }
