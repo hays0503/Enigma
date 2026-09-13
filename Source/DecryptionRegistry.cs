@@ -28,6 +28,8 @@ namespace EnigmaMod
     [Serializable]
     public class DecryptionSaveData
     {
+        /// <summary>Save format version. 1 = legacy (CampaignId only, no States array).</summary>
+        public int Version = 1;
         public string CampaignId;
         public List<DecryptionState> States;
     }
@@ -37,10 +39,14 @@ namespace EnigmaMod
     // при этом List<string> в EnigmaConfig сериализуется нормально.
     internal static class DecryptionJson
     {
+        /// <summary>Version written by <see cref="Write"/>.</summary>
+        public const int SaveVersion = 2;
+
         public static string Write(DecryptionSaveData data)
         {
             var sb = new StringBuilder(4096);
-            sb.Append("{\n    \"CampaignId\": ");
+            sb.Append("{\n    \"Version\": ").Append(SaveVersion.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\n    \"CampaignId\": ");
             AppendEscaped(sb, data == null ? null : data.CampaignId);
             sb.Append(",\n    \"States\": [");
             bool first = true;
@@ -87,6 +93,11 @@ namespace EnigmaMod
                 object cid;
                 if (dict.TryGetValue("CampaignId", out cid))
                     data.CampaignId = cid as string;
+
+                // Missing Version means a legacy file (written before versioning).
+                object ver;
+                if (dict.TryGetValue("Version", out ver))
+                    data.Version = (int)ToLong(dict, "Version");
 
                 object rawStates;
                 if (dict.TryGetValue("States", out rawStates))
@@ -538,6 +549,7 @@ namespace EnigmaMod
         public static int GetProgress(string messageId)
         {
             Init();
+            EnsureLoadedForCampaign();
             DecryptionState state;
             lock (statesLock)
             {
@@ -638,6 +650,7 @@ namespace EnigmaMod
         public static string GetCiphertext(string messageId)
         {
             Init();
+            EnsureLoadedForCampaign();
             lock (statesLock)
             {
                 if (states.TryGetValue(messageId, out var s))
@@ -653,6 +666,7 @@ namespace EnigmaMod
         public static string GetPlaintext(string messageId)
         {
             Init();
+            EnsureLoadedForCampaign();
             lock (statesLock)
             {
                 if (states.TryGetValue(messageId, out var s))
@@ -707,7 +721,7 @@ namespace EnigmaMod
                     States = statesCopy
                 };
                 string json = DecryptionJson.Write(data);
-                File.WriteAllText(savePath, json);
+                WriteAtomic(json);
                 loadedCampaignId = campaignId;
                 Debug.Log($"{LogTag}.Save: saved {statesCount} states (campaign='{campaignId}') ({json.Length} bytes)");
             }
@@ -718,6 +732,29 @@ namespace EnigmaMod
         }
 
         private enum LoadResult { NoFile, Loaded, Mismatch, ParseError }
+
+        /// <summary>
+        /// F5: write via a temp file + replace so a crash mid-write can never
+        /// leave a truncated (unparseable) save behind.
+        /// </summary>
+        private static void WriteAtomic(string json)
+        {
+            string tmp = savePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            try
+            {
+                if (File.Exists(savePath))
+                    File.Replace(tmp, savePath, null);
+                else
+                    File.Move(tmp, savePath);
+            }
+            catch (Exception)
+            {
+                // Fallback for filesystems where Replace is unsupported.
+                File.Copy(tmp, savePath, true);
+                File.Delete(tmp);
+            }
+        }
 
         /// <summary>
         /// Loads states into <paramref name="target"/> without touching the live
@@ -751,6 +788,9 @@ namespace EnigmaMod
                     Debug.Log($"{LogTag}.Load: CampaignId mismatch (stored='{storedCampaignId}', current='{currentId}')");
                     return LoadResult.Mismatch;
                 }
+
+                if (data.Version < DecryptionJson.SaveVersion)
+                    Debug.Log($"{LogTag}.Load: legacy save (version {data.Version}) -> migrating to {DecryptionJson.SaveVersion}");
 
                 foreach (var state in data.States)
                 {
