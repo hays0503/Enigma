@@ -70,6 +70,11 @@ namespace EnigmaMod.UI
         // '\0' is not a lamp, so the first SetLamp(null) is not swallowed by the
         // "already shown" cache.
         private char? shownLamp = '\0';
+
+        // Rotor indicator: the four vertical sliders in "Enigma/rotor-markers" and
+        // the four letter texts in "Enigma/rotars" (rotors-1..4), left to right.
+        private UnityEngine.UI.Slider[] rotorSliders;
+        private TextMeshProUGUI[] rotorLetters;
         private char lastOutputLetter;
         private bool hasOutputLetter;
 
@@ -95,6 +100,7 @@ namespace EnigmaMod.UI
             decodeText = FindTmp(panel, PrefabNames.DecodeText);
 
             BuildLampMap();
+            BuildRotorDisplay();
 
             if (bookPanel != null)
                 bookPanel.SetActive(false);
@@ -454,6 +460,79 @@ namespace EnigmaMod.UI
             }
         }
 
+        // ---- rotor indicator ----
+
+        /// <summary>
+        /// Caches the four sliders under "Enigma/rotor-markers" (ordered left to
+        /// right) and the four letter texts under "Enigma/rotars" (rotors-1..4).
+        /// </summary>
+        private void BuildRotorDisplay()
+        {
+            if (rotorSliders != null)
+                return;
+
+            var markers = panel != null ? panel.transform.Find("Enigma/rotor-markers") : null;
+            var sliders = new List<UnityEngine.UI.Slider>();
+            if (markers != null)
+            {
+                for (int i = 0; i < markers.childCount; i++)
+                {
+                    var sl = markers.GetChild(i).GetComponent<UnityEngine.UI.Slider>();
+                    if (sl != null)
+                        sliders.Add(sl);
+                }
+            }
+            sliders.Sort((a, b) => SliderX(a).CompareTo(SliderX(b)));
+            rotorSliders = sliders.ToArray();
+
+            var rotars = panel != null ? panel.transform.Find("Enigma/rotars") : null;
+            var letters = new List<TextMeshProUGUI>();
+            for (int i = 1; i <= 4; i++)
+            {
+                var t = rotars != null ? rotars.Find("rotors-" + i) : null;
+                letters.Add(t != null ? t.GetComponent<TextMeshProUGUI>() : null);
+            }
+            rotorLetters = letters.ToArray();
+
+            Debug.Log($"[EnigmaMod] BookPanelHandler: rotor display sliders={rotorSliders.Length} letters={rotorLetters.Length}");
+        }
+
+        private static float SliderX(UnityEngine.UI.Slider slider)
+        {
+            var rt = slider != null ? slider.transform as RectTransform : null;
+            return rt != null ? rt.anchoredPosition.x : 0f;
+        }
+
+        /// <summary>
+        /// Points the rotor indicator at the machine's current window letters:
+        /// A = slider minimum, one step per letter (Enigma has 26 positions).
+        /// </summary>
+        private void RenderRotors()
+        {
+            if (rotorSliders == null || rotorSliders.Length == 0)
+                return;
+
+            string pos = machineState == null
+                ? string.Empty
+                : (keySetup ? setupBuffer : machineState.GetPositions());
+
+            for (int i = 0; i < rotorSliders.Length; i++)
+            {
+                char raw = i < pos.Length ? pos[i] : 'A';
+                char letter = char.ToUpperInvariant(raw);
+
+                if (rotorLetters != null && i < rotorLetters.Length && rotorLetters[i] != null)
+                    rotorLetters[i].text = raw.ToString();
+
+                if (letter < 'A' || letter > 'Z')
+                    continue;
+
+                var sl = rotorSliders[i];
+                if (sl != null)
+                    sl.value = sl.minValue + (letter - 'A');
+            }
+        }
+
         private void Backspace()
         {
             if (inputBuffer.Length == 0)
@@ -676,6 +755,8 @@ namespace EnigmaMod.UI
             }
             if (decodeText != null)
                 decodeText.text = Group4(outputBuffer);
+
+            RenderRotors();
         }
 
         private string BuildKeyLine()
