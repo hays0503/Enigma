@@ -26,7 +26,9 @@ $out = Join-Path $here "SaveFileTests.exe"
 $sources = @(
     (Join-Path $root "Source\DecryptionRegistry.cs"),
     (Join-Path $here "Stubs.cs"),
-    (Join-Path $here "SaveFileTests.cs")
+    (Join-Path $here "TestHarness.cs"),
+    (Join-Path $here "SaveFileTests.cs"),
+    (Join-Path $here "RegistryTests.cs")
 )
 
 & $mono $mcs -target:exe -langversion:7.2 -nowarn:1685 -out:$out $sources
