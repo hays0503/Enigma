@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using DWS.Common.InjectionFramework;
 using TMPro;
@@ -29,6 +30,12 @@ namespace EnigmaMod.UI
     /// The machine key (Walzenlage, thin rotor, UKW, Ringstellung, Stecker) comes
     /// from the daily book for the current in-game date; the window positions
     /// (Spruchschlüssel) can be set per message with F2.
+    ///
+    /// Lampboard: the "Enigma/lamps/a..z" images sit behind the lamp panel and are
+    /// visible through its letter-shaped holes. They are all white (unlit) by
+    /// default; while any A..Z key is held the lamp of the machine's output letter
+    /// turns yellow. Done at runtime (white fill sprite) so no bundle rebuild is
+    /// needed, and the yellow lamp sprite asset stays untouched.
     /// </summary>
     public sealed class BookPanelHandler : MonoBehaviour
     {
@@ -53,6 +60,19 @@ namespace EnigmaMod.UI
         private string inputBuffer = string.Empty;
         private string outputBuffer = string.Empty;
 
+        // Lampboard: the 26 "Enigma/lamps/a..z" Images sit behind the lamp panel and
+        // show through its letter-shaped holes. Unlit = a white fill, lit = the
+        // original yellow lamp sprite (kept as the current look). Driven purely at
+        // runtime so no asset-bundle rebuild is needed.
+        private readonly Dictionary<char, UnityEngine.UI.Image> lampImages = new Dictionary<char, UnityEngine.UI.Image>();
+        private readonly Dictionary<char, Sprite> lampOriginalSprites = new Dictionary<char, Sprite>();
+        private Sprite lampWhiteSprite;
+        // '\0' is not a lamp, so the first SetLamp(null) is not swallowed by the
+        // "already shown" cache.
+        private char? shownLamp = '\0';
+        private char lastOutputLetter;
+        private bool hasOutputLetter;
+
         private GameInput gameInput;
 
         private int section;
@@ -73,6 +93,8 @@ namespace EnigmaMod.UI
             footer = FindTmp(bookPanel, PrefabNames.BookFooter);
             encodeText = FindTmp(panel, PrefabNames.EncodeText);
             decodeText = FindTmp(panel, PrefabNames.DecodeText);
+
+            BuildLampMap();
 
             if (bookPanel != null)
                 bookPanel.SetActive(false);
@@ -247,10 +269,29 @@ namespace EnigmaMod.UI
             if (bookOpen)
             {
                 HandleBookKeys();
+                SetLamp(null);
                 return;
             }
 
             HandleMachineTyping();
+
+            // Lampboard: light the last output letter while any A..Z key is held.
+            if (keySetup)
+            {
+                SetLamp(null);
+                return;
+            }
+
+            bool held = false;
+            for (int i = 0; i < 26; i++)
+            {
+                if (Input.GetKey((KeyCode)((int)KeyCode.A + i)))
+                {
+                    held = true;
+                    break;
+                }
+            }
+            SetLamp(held && hasOutputLetter ? lastOutputLetter : (char?)null);
         }
 
         private void HandleBookKeys()
@@ -307,6 +348,8 @@ namespace EnigmaMod.UI
                 char outCh = machineState.Process(c);
                 inputBuffer += c;
                 outputBuffer += outCh;
+                lastOutputLetter = outCh;
+                hasOutputLetter = true;
                 changed = true;
             }
 
@@ -334,6 +377,83 @@ namespace EnigmaMod.UI
             return sb.ToString();
         }
 
+        // ---- lampboard ----
+
+        /// <summary>
+        /// Caches the 26 lamp Images under "Enigma/lamps" (named a..z) and turns
+        /// them all off.
+        /// </summary>
+        private void BuildLampMap()
+        {
+            if (lampImages.Count > 0)
+                return;
+
+            var root = panel != null ? panel.transform.Find("Enigma/lamps") : null;
+            if (root == null)
+            {
+                Debug.LogWarning("[EnigmaMod] BookPanelHandler: 'Enigma/lamps' not found — lamps disabled");
+                return;
+            }
+
+            for (int i = 0; i < 26; i++)
+            {
+                char c = (char)('a' + i);
+                var t = root.Find(c.ToString());
+                var img = t != null ? t.GetComponent<UnityEngine.UI.Image>() : null;
+                if (img == null)
+                    continue;
+                lampImages[c] = img;
+                lampOriginalSprites[c] = img.sprite;
+            }
+
+            shownLamp = '\0';
+            SetLamp(null);
+            Debug.Log($"[EnigmaMod] BookPanelHandler: lamp map built ({lampImages.Count})");
+        }
+
+        /// <summary>A flat white sprite used as the "unlit" fill (4x4, stretched to the lamp rect).</summary>
+        private Sprite GetLampWhiteSprite()
+        {
+            if (lampWhiteSprite != null)
+                return lampWhiteSprite;
+
+            var tex = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+            tex.name = "EnigmaLampWhite";
+            var px = new Color32[16];
+            for (int i = 0; i < px.Length; i++)
+                px[i] = new Color32(255, 255, 255, 255);
+            tex.SetPixels32(px);
+            tex.Apply();
+            lampWhiteSprite = Sprite.Create(tex, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f), 100f);
+            lampWhiteSprite.name = "EnigmaLampWhite";
+            return lampWhiteSprite;
+        }
+
+        /// <summary>
+        /// Shows the lamp for <paramref name="letter"/> (an output letter A..Z) and
+        /// leaves every other lamp unlit. Pass null for "all off".
+        /// </summary>
+        private void SetLamp(char? letter)
+        {
+            if (shownLamp == letter)
+                return;
+            shownLamp = letter;
+
+            if (lampImages.Count == 0)
+                return;
+
+            var white = GetLampWhiteSprite();
+            foreach (var kv in lampImages)
+            {
+                bool lit = letter.HasValue && char.ToLowerInvariant(letter.Value) == kv.Key;
+                Sprite original;
+                kv.Value.sprite = lit && lampOriginalSprites.TryGetValue(kv.Key, out original) && original != null
+                    ? original
+                    : white;
+                kv.Value.color = Color.white;
+            }
+        }
+
         private void Backspace()
         {
             if (inputBuffer.Length == 0)
@@ -341,6 +461,8 @@ namespace EnigmaMod.UI
             inputBuffer = inputBuffer.Substring(0, inputBuffer.Length - 1);
             if (outputBuffer.Length > 0)
                 outputBuffer = outputBuffer.Substring(0, outputBuffer.Length - 1);
+            hasOutputLetter = false;
+            SetLamp(null);
             RenderMachine();
         }
 
@@ -349,6 +471,8 @@ namespace EnigmaMod.UI
             inputBuffer = string.Empty;
             outputBuffer = string.Empty;
             machineState = null;
+            hasOutputLetter = false;
+            SetLamp(null);
             EnsureMachineKey();
             RenderMachine();
         }
@@ -434,6 +558,8 @@ namespace EnigmaMod.UI
             AcquireBlockade();
             EnsureMachineKey();
             RenderMachine();
+            hasOutputLetter = false;
+            SetLamp(null);
             Debug.Log("[EnigmaMod] BookPanelHandler.OpenMachine: panelActive=" + (panel != null && panel.activeSelf));
         }
 
@@ -468,6 +594,8 @@ namespace EnigmaMod.UI
             if (bookPanel != null)
                 bookPanel.SetActive(false);
             ReleaseBlockade();
+            hasOutputLetter = false;
+            SetLamp(null);
             Debug.Log("[EnigmaMod] BookPanelHandler.CloseAll");
         }
 
