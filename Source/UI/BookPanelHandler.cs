@@ -75,6 +75,9 @@ namespace EnigmaMod.UI
         // the four letter texts in "Enigma/rotars" (rotors-1..4), left to right.
         private UnityEngine.UI.Slider[] rotorSliders;
         private TextMeshProUGUI[] rotorLetters;
+        // True while RenderRotors() writes slider values, so the onValueChanged
+        // callbacks fired by that write are ignored.
+        private bool updatingRotors;
         private char lastOutputLetter;
         private bool hasOutputLetter;
 
@@ -494,7 +497,65 @@ namespace EnigmaMod.UI
             }
             rotorLetters = letters.ToArray();
 
+            // The sliders sit under the lamp panel (and the lamp sprites), which
+            // would swallow the pointer — make those purely decorative.
+            UnblockSliderRaycasts();
+
+            for (int i = 0; i < rotorSliders.Length; i++)
+            {
+                int index = i;
+                rotorSliders[i].onValueChanged.AddListener(value => OnRotorSliderChanged(index, value));
+            }
+
             Debug.Log($"[EnigmaMod] BookPanelHandler: rotor display sliders={rotorSliders.Length} letters={rotorLetters.Length}");
+        }
+
+        private void UnblockSliderRaycasts()
+        {
+            if (panel == null)
+                return;
+
+            var lampPanel = panel.transform.Find("Enigma/lamp-panel");
+            var lampPanelImage = lampPanel != null ? lampPanel.GetComponent<UnityEngine.UI.Image>() : null;
+            if (lampPanelImage != null)
+                lampPanelImage.raycastTarget = false;
+
+            foreach (var kv in lampImages)
+            {
+                if (kv.Value != null)
+                    kv.Value.raycastTarget = false;
+            }
+        }
+
+        /// <summary>
+        /// A rotor slider was dragged: point that rotor at the new letter. This is
+        /// the mouse equivalent of the F2 window-position setup, so the message
+        /// buffers are cleared.
+        /// </summary>
+        private void OnRotorSliderChanged(int index, float value)
+        {
+            if (updatingRotors || keySetup || machineState == null)
+                return;
+            if (rotorSliders == null || index < 0 || index >= rotorSliders.Length)
+                return;
+
+            int slot = Mathf.Clamp(Mathf.RoundToInt(value - rotorSliders[index].minValue), 0, 25);
+            char letter = (char)('A' + slot);
+
+            string positions = machineState.GetPositions();
+            if (index >= positions.Length || positions[index] == letter)
+                return;
+
+            var chars = positions.ToCharArray();
+            chars[index] = letter;
+            machineState.SetPositions(new string(chars));
+
+            inputBuffer = string.Empty;
+            outputBuffer = string.Empty;
+            hasOutputLetter = false;
+            SetLamp(null);
+            RenderMachine();
+            Debug.Log($"[EnigmaMod] BookPanelHandler: rotor {index + 1} set to {letter} via slider -> {machineState.GetPositions()}");
         }
 
         private static float SliderX(UnityEngine.UI.Slider slider)
@@ -516,20 +577,28 @@ namespace EnigmaMod.UI
                 ? string.Empty
                 : (keySetup ? setupBuffer : machineState.GetPositions());
 
-            for (int i = 0; i < rotorSliders.Length; i++)
+            updatingRotors = true;
+            try
             {
-                char raw = i < pos.Length ? pos[i] : 'A';
-                char letter = char.ToUpperInvariant(raw);
+                for (int i = 0; i < rotorSliders.Length; i++)
+                {
+                    char raw = i < pos.Length ? pos[i] : 'A';
+                    char letter = char.ToUpperInvariant(raw);
 
-                if (rotorLetters != null && i < rotorLetters.Length && rotorLetters[i] != null)
-                    rotorLetters[i].text = raw.ToString();
+                    if (rotorLetters != null && i < rotorLetters.Length && rotorLetters[i] != null)
+                        rotorLetters[i].text = raw.ToString();
 
-                if (letter < 'A' || letter > 'Z')
-                    continue;
+                    if (letter < 'A' || letter > 'Z')
+                        continue;
 
-                var sl = rotorSliders[i];
-                if (sl != null)
-                    sl.value = sl.minValue + (letter - 'A');
+                    var sl = rotorSliders[i];
+                    if (sl != null)
+                        sl.value = sl.minValue + (letter - 'A');
+                }
+            }
+            finally
+            {
+                updatingRotors = false;
             }
         }
 
