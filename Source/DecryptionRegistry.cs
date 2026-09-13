@@ -392,13 +392,23 @@ namespace EnigmaMod
         private static string GetCampaignId()
         {
             var career = InjectionFramework.Instance.GetInstance<PlayerCareer>();
-            if (career != null && !string.IsNullOrEmpty(career.StartScenarioId))
-            {
-                string id = $"{career.StartScenarioId}_{career.StartDate.Ticks}";
-                Debug.Log($"{LogTag}.GetCampaignId: '{id}'");
-                return id;
-            }
-            return null;
+            if (career == null)
+                return null;
+
+            // PlayerCareer is injected before its date is restored; an unset date
+            // would produce a different id on every launch, so wait for a real one.
+            DateTime startDate = career.StartDate;
+            if (startDate.Year <= 1)
+                return null;
+
+            // Sandbox / custom games have an empty StartScenarioId; fall back to a
+            // stable key so decryption state still persists (previously it was
+            // never saved at all in that mode).
+            string scenario = career.StartScenarioId;
+            if (string.IsNullOrEmpty(scenario))
+                scenario = "sandbox";
+
+            return $"{scenario}_{startDate.Ticks}";
         }
 
         public static TimeSpan GetEstimatedTimeRemaining(string messageId)
