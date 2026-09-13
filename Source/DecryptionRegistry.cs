@@ -319,7 +319,7 @@ namespace EnigmaMod
             var gt = InjectionFramework.Instance.GetInstance<GameTime>();
             if (gt == null)
             {
-                Debug.LogError($"{LogTag}.TryGetGameTime: FAILED to get GameTime instance");
+                Debug.LogWarning($"{LogTag}.TryGetGameTime: GameTime not available (campaign not ready?)");
                 return false;
             }
 
@@ -436,8 +436,25 @@ namespace EnigmaMod
 
             TryGetGameTime();
             loadedCampaignId = GetCampaignId();
+            if (loadedCampaignId == null)
+            {
+                // Campaign (PlayerCareer) is injected later; loading now would only
+                // log a bogus mismatch. The real load happens in EnsureLoadedForCampaign.
+                Debug.Log($"{LogTag}.Init: campaign not ready, deferring load until first use");
+                return;
+            }
+
             Debug.Log($"{LogTag}.Init: campaignId='{loadedCampaignId}'");
-            Load();
+            var loaded = new Dictionary<string, DecryptionState>();
+            if (LoadInto(loaded) == LoadResult.Loaded)
+            {
+                lock (statesLock)
+                {
+                    states.Clear();
+                    foreach (var kv in loaded)
+                        states[kv.Key] = kv.Value;
+                }
+            }
         }
 
         /// <summary>
@@ -448,19 +465,40 @@ namespace EnigmaMod
         private static void EnsureLoadedForCampaign()
         {
             string currentId = GetCampaignId();
+            if (currentId == null)
+            {
+                Debug.Log($"{LogTag}.EnsureLoadedForCampaign: campaign not ready, deferring (loaded='{loadedCampaignId}')");
+                return;
+            }
             if (string.Equals(currentId, loadedCampaignId, StringComparison.Ordinal))
                 return;
 
             Debug.Log($"{LogTag}.EnsureLoadedForCampaign: campaign changed '{loadedCampaignId}' -> '{currentId}', reloading states");
+
+            var loaded = new Dictionary<string, DecryptionState>();
+            var result = LoadInto(loaded);
+
             lock (statesLock)
             {
-                states.Clear();
+                if (result == LoadResult.Loaded)
+                {
+                    states.Clear();
+                    foreach (var kv in loaded)
+                        states[kv.Key] = kv.Value;
+                }
+                else if (result == LoadResult.Mismatch || result == LoadResult.NoFile)
+                {
+                    states.Clear();
+                }
+                else
+                {
+                    Debug.LogWarning($"{LogTag}.EnsureLoadedForCampaign: load failed, keeping {states.Count} in-memory states");
+                }
             }
             // Фиксируем кампанию ДО Load/Adopt: Save() внутри AdoptFromOtherCopies
             // снова вызывает EnsureLoadedForCampaign — при несинхронизированном
             // loadedCampaignId это дало бы бесконечную рекурсию.
             loadedCampaignId = currentId;
-            Load();
             AdoptFromOtherCopies();
         }
 
@@ -647,6 +685,12 @@ namespace EnigmaMod
                     statesCount = states.Count;
                 }
 
+                if (statesCount == 0 && WouldWipeNonEmptySave(campaignId))
+                {
+                    Debug.LogWarning($"{LogTag}.Save: refusing to overwrite non-empty save with 0 states (campaign='{campaignId}')");
+                    return;
+                }
+
                 var data = new DecryptionSaveData
                 {
                     CampaignId = campaignId,
@@ -663,7 +707,13 @@ namespace EnigmaMod
             }
         }
 
-        private static void Load()
+        private enum LoadResult { NoFile, Loaded, Mismatch, ParseError }
+
+        /// <summary>
+        /// Loads states into <paramref name="target"/> without touching the live
+        /// dictionary, so a failed or mismatched read can never wipe in-memory state.
+        /// </summary>
+        private static LoadResult LoadInto(Dictionary<string, DecryptionState> target)
         {
             try
             {
@@ -673,57 +723,71 @@ namespace EnigmaMod
                 if (!File.Exists(savePath))
                 {
                     Debug.Log($"{LogTag}.Load: no save file at '{savePath}'");
-                    return;
+                    return LoadResult.NoFile;
                 }
 
                 string json = File.ReadAllText(savePath);
                 var data = DecryptionJson.Read(json);
-                if (data != null)
-                {
-                    string storedCampaignId = data.CampaignId;
-                    if (string.IsNullOrEmpty(storedCampaignId))
-                    {
-                        Debug.LogWarning($"{LogTag}.Load: save file has no CampaignId (old version), discarding states");
-                        return;
-                    }
-
-                    string currentId = GetCampaignId();
-                    if (currentId == null || storedCampaignId != currentId)
-                    {
-                        Debug.Log($"{LogTag}.Load: CampaignId mismatch (stored='{storedCampaignId}', current='{currentId}'), discarding states");
-                        return;
-                    }
-
-                    lock (statesLock)
-                    {
-                        states.Clear();
-                        foreach (var state in data.States)
-                        {
-                            if (state.SpeedMultiplier <= 0)
-                            {
-                                Debug.Log($"{LogTag}.Load: '{state.MessageId}' SpeedMultiplier was {state.SpeedMultiplier}, reset to 1 (old save)");
-                                state.SpeedMultiplier = 1f;
-                            }
-
-                            if (!state.IsDecrypted && TryGetGameTime())
-                            {
-                                state.StartTick = gameTime.CurrentDateTime.Ticks - state.RevealedCount * GetTicksPerChar(state.SpeedMultiplier);
-                            }
-                            states[state.MessageId] = state;
-                        }
-                        Debug.Log($"{LogTag}.Load: loaded {states.Count} states for campaign '{storedCampaignId}' ({json.Length} bytes)");
-                        foreach (var kv in states)
-                            Debug.Log($"{LogTag}.Load:   '{kv.Key}': totalChars={kv.Value.TotalChars}, isDecrypted={kv.Value.IsDecrypted}, startTick={kv.Value.StartTick}, revealed={kv.Value.RevealedCount}");
-                    }
-                }
-                else
+                if (data == null)
                 {
                     Debug.LogWarning($"{LogTag}.Load: failed to parse save file (jsonLen={json.Length})");
+                    return LoadResult.ParseError;
                 }
+
+                string storedCampaignId = data.CampaignId;
+                string currentId = GetCampaignId();
+                if (string.IsNullOrEmpty(storedCampaignId) || currentId == null || storedCampaignId != currentId)
+                {
+                    Debug.Log($"{LogTag}.Load: CampaignId mismatch (stored='{storedCampaignId}', current='{currentId}')");
+                    return LoadResult.Mismatch;
+                }
+
+                foreach (var state in data.States)
+                {
+                    if (state.SpeedMultiplier <= 0)
+                    {
+                        Debug.Log($"{LogTag}.Load: '{state.MessageId}' SpeedMultiplier was {state.SpeedMultiplier}, reset to 1 (old save)");
+                        state.SpeedMultiplier = 1f;
+                    }
+
+                    if (!state.IsDecrypted && TryGetGameTime())
+                    {
+                        state.StartTick = gameTime.CurrentDateTime.Ticks - state.RevealedCount * GetTicksPerChar(state.SpeedMultiplier);
+                    }
+                    target[state.MessageId] = state;
+                }
+                Debug.Log($"{LogTag}.Load: loaded {target.Count} states for campaign '{storedCampaignId}' ({json.Length} bytes)");
+                foreach (var kv in target)
+                    Debug.Log($"{LogTag}.Load:   '{kv.Key}': totalChars={kv.Value.TotalChars}, isDecrypted={kv.Value.IsDecrypted}, startTick={kv.Value.StartTick}, revealed={kv.Value.RevealedCount}");
+                return LoadResult.Loaded;
             }
             catch (Exception e)
             {
                 Debug.LogError($"{LogTag}.Load: FAILED — {e.Message}");
+                return LoadResult.ParseError;
+            }
+        }
+
+        /// <summary>
+        /// F1 guard: true when writing an empty in-memory set would wipe a save
+        /// file that already holds states for the same campaign.
+        /// </summary>
+        private static bool WouldWipeNonEmptySave(string campaignId)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(savePath) || !File.Exists(savePath))
+                    return false;
+                var existing = DecryptionJson.Read(File.ReadAllText(savePath));
+                if (existing == null)
+                    return false;
+                if (string.IsNullOrEmpty(existing.CampaignId) || existing.CampaignId != campaignId)
+                    return false;
+                return existing.States != null && existing.States.Count > 0;
+            }
+            catch
+            {
+                return false;
             }
         }
 
