@@ -8,3 +8,5 @@
 Bundles/
 # Per-install user config (EnigmaConfig reads/writes it; default is generated when missing)
 config.json
+# Compiled test binary (Tests/run-tests.ps1 rebuilds it)
+Tests/*.exe
