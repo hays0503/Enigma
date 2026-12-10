@@ -1228,13 +1228,13 @@ namespace EnigmaMod.UI
 
             int slot = Mathf.Clamp(Mathf.RoundToInt(value - rotorSliders[index].minValue), 0, 25);
             char letter = (char)('A' + slot);
-
+            int position = index - (machineState.RotorCount == 3 ? 1 : 0);
             string positions = machineState.GetPositions();
-            if (index >= positions.Length || positions[index] == letter)
+            if (position < 0 || position >= positions.Length || positions[position] == letter)
                 return;
 
             var chars = positions.ToCharArray();
-            chars[index] = letter;
+            chars[position] = letter;
             machineState.SetPositions(new string(chars));
 
             inputBuffer = string.Empty;
@@ -1269,11 +1269,15 @@ namespace EnigmaMod.UI
             {
                 for (int i = 0; i < rotorSliders.Length; i++)
                 {
-                    char raw = i < pos.Length ? pos[i] : 'A';
+                    int position = i - (machineState != null && machineState.RotorCount == 3 ? 1 : 0);
+                    var slider = rotorSliders[i];
+                    if (slider != null && slider.gameObject.activeSelf != (position >= 0))
+                        slider.gameObject.SetActive(position >= 0);
+                    char raw = position >= 0 && position < pos.Length ? pos[position] : 'A';
                     char letter = char.ToUpperInvariant(raw);
 
                     if (rotorLetters != null && i < rotorLetters.Length && rotorLetters[i] != null)
-                        rotorLetters[i].text = raw.ToString();
+                        rotorLetters[i].text = position < 0 ? string.Empty : raw.ToString();
 
                     if (letter < 'A' || letter > 'Z')
                         continue;
@@ -1361,8 +1365,7 @@ namespace EnigmaMod.UI
             for (int i = 0; i < rackWheelImages.Length; i++)
                 layout[i] = rackWheelImages[i] != null ? rackWheelImages[i].gameObject.name : null;
 
-            if (machineKey == null || !machineKey.IsFourRotor
-                || machineKey.Rotors == null || machineKey.Rotors.Length < 3)
+            if (machineKey == null || machineKey.Rotors == null || machineKey.Rotors.Length < 3)
             {
                 return layout;
             }
@@ -1378,12 +1381,11 @@ namespace EnigmaMod.UI
                 if (!ordered.Contains(id))
                     ordered.Add(id);
             }
-            ordered.Add(RotorIdForThin(machineKey.ThinRotor == "Beta" ? "Gamma" : "Beta"));
+            ordered.Add(machineKey.IsFourRotor ? RotorIdForThin(machineKey.ThinRotor == "Beta" ? "Gamma" : "Beta") : null);
 
             for (int i = 0; i < layout.Length && i < ordered.Count; i++)
             {
-                if (ordered[i] != null)
-                    layout[i] = ordered[i];
+                layout[i] = ordered[i];
             }
 
             return layout;
@@ -1409,13 +1411,18 @@ namespace EnigmaMod.UI
 
             // Adopt the key's arrangement once it is known, so later drags mutate
             // it instead of being overwritten on every render.
-            if (rackLayout == null && machineKey != null && machineKey.IsFourRotor)
+            if (rackLayout == null && machineKey != null)
                 rackLayout = layout;
 
             for (int i = 0; i < rackWheelImages.Length && i < layout.Length; i++)
             {
                 var img = rackWheelImages[i];
-                if (img == null || layout[i] == null)
+                if (img == null)
+                    continue;
+                bool populated = layout[i] != null;
+                if (img.gameObject.activeSelf != populated)
+                    img.gameObject.SetActive(populated);
+                if (!populated)
                     continue;
 
                 Sprite sprite;
@@ -1576,14 +1583,14 @@ namespace EnigmaMod.UI
             var tmp = trial[source];
             trial[source] = trial[target];
             trial[target] = tmp;
-            return IsLayoutValid(trial);
+            return machineKey != null && IsLayoutValid(trial, machineKey.IsFourRotor);
         }
 
-        private static bool IsLayoutValid(string[] layout)
+        private static bool IsLayoutValid(string[] layout, bool fourRotors)
         {
             if (layout == null || layout.Length < 4)
                 return false;
-            if (!IsGreekRotor(layout[0]))
+            if (fourRotors ? !IsGreekRotor(layout[0]) : layout[0] != null)
                 return false;
 
             for (int i = 1; i <= 3; i++)
@@ -1684,7 +1691,7 @@ namespace EnigmaMod.UI
             string left = WheelNameForId(rackLayout[1]);
             string middle = WheelNameForId(rackLayout[2]);
             string right = WheelNameForId(rackLayout[3]);
-            if (thin == null || left == null || middle == null || right == null)
+            if ((machineKey.IsFourRotor && thin == null) || left == null || middle == null || right == null)
                 return;
 
             machineKey.ThinRotor = thin;
@@ -2085,7 +2092,7 @@ namespace EnigmaMod.UI
                 walzenlage = string.IsNullOrEmpty(machineKey.ThinRotor)
                     ? string.Join(" ", machineKey.Rotors)
                     : machineKey.ThinRotor + " " + string.Join(" ", machineKey.Rotors);
-                ukw = machineKey.ThinReflector;
+                ukw = machineKey.IsFourRotor ? machineKey.ThinReflector : machineKey.Reflector;
                 rings = machineKey.RingSettings;
             }
 
@@ -2154,7 +2161,7 @@ namespace EnigmaMod.UI
                 var k = DailyKey.ForDate(year, m, d);
                 sb.Append(d.ToString("00")).Append("   ")
                   .Append(k.Walzenlage.PadRight(15)).Append(' ')
-                  .Append(k.ThinReflector.ToLowerInvariant()).Append("    ")
+                  .Append(k.ThinRotor == null ? k.ThinReflector : k.ThinReflector.ToLowerInvariant()).Append("    ")
                   .Append(k.RingSettings).Append("  ")
                   .Append(k.WindowPositions)
                   .Append('\n');

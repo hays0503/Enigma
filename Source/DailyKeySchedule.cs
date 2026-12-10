@@ -37,21 +37,83 @@ namespace EnigmaMod
         private static readonly string[] RotorPool = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII" };
         private static readonly string[] ThinRotors = { "Beta", "Gamma" };
         private static readonly string[] ThinReflectors = { "B", "C" };
+        private static readonly DateTime TritonM4Start = new DateTime(1942, 2, 1);
 
         public static DailyKey ForDate(int year, int month, int day)
         {
-            var rng = new System.Random(unchecked(year * 10000 + month * 100 + day));
-            var key = new DailyKey { Year = year, Month = month, Day = day };
-
-            var pool = new List<string>(RotorPool);
-            key.Rotors = new string[3];
-            for (int i = 0; i < 3; i++)
+            var date = new DateTime(year, month, day);
+            var key = BuildLegacyKey(date);
+            key.Rotors = PickMonthOrder(date, key.Rotors);
+            if (date < TritonM4Start)
             {
-                int idx = rng.Next(pool.Count);
-                key.Rotors[i] = pool[idx];
-                pool.RemoveAt(idx);
+                key.ThinRotor = null;
+                key.RingSettings = key.RingSettings.Substring(1);
+                key.WindowPositions = key.WindowPositions.Substring(1);
+            }
+            return key;
+        }
+
+        internal EnigmaKey KeyForStoredCiphertext(string savedPlaintext, string messageId, string ciphertext, out string positions)
+        {
+            var current = ToEnigmaKey();
+            positions = PositionsForMessage(messageId, current.RotorCount);
+
+            // Before the transition was modelled, both releases used four rotors for all dates.
+            var date = new DateTime(Year, Month, Day);
+            var original = BuildLegacyKey(date);
+            var legacy = original.ToEnigmaKey();
+            if (current.IsFourRotor && OrdersEqual(current.Rotors, legacy.Rotors))
+                return current;
+            if (MatchesCiphertext(current, positions, savedPlaintext, ciphertext))
+                return current;
+
+            string legacyPositions = PositionsForMessage(messageId, legacy.RotorCount);
+            if (!current.IsFourRotor)
+            {
+                original.Rotors = PickMonthOrder(date, original.Rotors);
+                var previous = original.ToEnigmaKey();
+                if (!OrdersEqual(previous.Rotors, legacy.Rotors) &&
+                    MatchesCiphertext(previous, legacyPositions, savedPlaintext, ciphertext))
+                {
+                    positions = legacyPositions;
+                    return previous;
+                }
             }
 
+            if (MatchesCiphertext(legacy, legacyPositions, savedPlaintext, ciphertext))
+            {
+                positions = legacyPositions;
+                return legacy;
+            }
+            return current;
+        }
+
+        private static bool OrdersEqual(string[] a, string[] b) =>
+            a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+
+        private static bool MatchesCiphertext(EnigmaKey key, string positions, string plaintext, string ciphertext) =>
+            string.Equals(EnigmaCipherEngine.Process(plaintext, EnigmaCipherEngine.CreateState(key, positions)),
+                ciphertext, StringComparison.Ordinal);
+
+        private static int DateSeed(DateTime date) => date.Year * 10000 + date.Month * 100 + date.Day;
+
+        private static string[] DrawOrder(Random rng)
+        {
+            var pool = new List<string>(RotorPool);
+            var order = new string[3];
+            for (int i = 0; i < order.Length; i++)
+            {
+                int index = rng.Next(pool.Count);
+                order[i] = pool[index];
+                pool.RemoveAt(index);
+            }
+            return order;
+        }
+
+        private static DailyKey BuildLegacyKey(DateTime date)
+        {
+            var rng = new Random(DateSeed(date));
+            var key = new DailyKey { Year = date.Year, Month = date.Month, Day = date.Day, Rotors = DrawOrder(rng) };
             key.ThinRotor = ThinRotors[rng.Next(ThinRotors.Length)];
             key.ThinReflector = ThinReflectors[rng.Next(ThinReflectors.Length)];
             key.RingSettings = RandomLetters(rng, 4);
@@ -59,6 +121,55 @@ namespace EnigmaMod
             key.Plugboard = BuildPlugboard(rng, 10);
             return key;
         }
+
+        private static string[] PickMonthOrder(DateTime date, string[] preferred)
+        {
+            // Fix a monthly boundary in advance so random access needs at most one month's draws.
+            var first = new DateTime(date.Year, date.Month, 1);
+            int days = DateTime.DaysInMonth(date.Year, date.Month);
+            var last = first.AddDays(days - 1);
+            string[] end = PickAllowedOrder(last, date == last ? preferred : null, null, null);
+            if (date == last)
+                return end;
+
+            string[] previous = first == DateTime.MinValue
+                ? null : PickAllowedOrder(first.AddDays(-1), null, null, null);
+            for (int day = 1; day <= date.Day; day++)
+            {
+                var current = first.AddDays(day - 1);
+                previous = PickAllowedOrder(current, day == date.Day ? preferred : null,
+                    previous, day == days - 1 ? end : null);
+            }
+            return previous;
+        }
+
+        private static string[] PickAllowedOrder(DateTime date, string[] preferred, string[] previous, string[] next)
+        {
+            string[] drawn = preferred ?? DrawOrder(new Random(DateSeed(date)));
+            if ((IsNaval(drawn[0]) || IsNaval(drawn[1]) || IsNaval(drawn[2])) &&
+                CanPlace(drawn[0], 0, previous, next) && CanPlace(drawn[1], 1, previous, next) &&
+                CanPlace(drawn[2], 2, previous, next))
+                return drawn;
+
+            var candidates = new List<string[]>();
+            foreach (string left in RotorPool)
+            foreach (string middle in RotorPool)
+            foreach (string right in RotorPool)
+            {
+                if (left != middle && left != right && middle != right &&
+                    (IsNaval(left) || IsNaval(middle) || IsNaval(right)) &&
+                    CanPlace(left, 0, previous, next) && CanPlace(middle, 1, previous, next) &&
+                    CanPlace(right, 2, previous, next))
+                    candidates.Add(new[] { left, middle, right });
+            }
+            // Even with two adjacent orders, each slot excludes at most two of the three naval wheels.
+            return candidates[new Random(DateSeed(date) ^ 0x4E415641).Next(candidates.Count)];
+        }
+
+        private static bool IsNaval(string wheel) => wheel == "VI" || wheel == "VII" || wheel == "VIII";
+
+        private static bool CanPlace(string wheel, int slot, string[] previous, string[] next) =>
+            !IsNaval(wheel) || ((previous == null || previous[slot] != wheel) && (next == null || next[slot] != wheel));
 
         private static string RandomLetters(System.Random rng, int count)
         {
@@ -99,16 +210,17 @@ namespace EnigmaMod
                 Rotors = (string[])Rotors.Clone(),
                 ThinRotor = ThinRotor,
                 ThinReflector = ThinReflector,
+                Reflector = ThinReflector,
                 RingSettings = RingSettings,
                 Plugboard = Plugboard,
             };
         }
 
         /// <summary>Walzenlage for display, e.g. "III II I  Beta".</summary>
-        public string Walzenlage => string.Join(" ", Rotors) + "  " + ThinRotor;
+        public string Walzenlage => string.Join(" ", Rotors) + (ThinRotor == null ? string.Empty : "  " + ThinRotor);
 
         /// <summary>UKW for display, e.g. "b (thin)".</summary>
-        public string Ukw => ThinReflector.ToLowerInvariant() + " (thin)";
+        public string Ukw => ThinRotor == null ? ThinReflector : ThinReflector.ToLowerInvariant() + " (thin)";
 
         /// <summary>
         /// Deterministic per-message rotor positions (Spruchschlüssel), left to

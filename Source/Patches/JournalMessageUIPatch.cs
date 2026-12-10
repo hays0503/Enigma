@@ -73,27 +73,26 @@ namespace EnigmaMod.Patches
             string messageId = PatchHelper.CreateMessageId(message);
             var ctx = new JournalContext { MessageId = messageId };
 
-            string ciphertext;
-            string keyInfo;
             var daily = DailyKey.ForDate(message.Date.Year, message.Date.Month, message.Date.Day);
             var key = daily.ToEnigmaKey();
             string positions = DailyKey.PositionsForMessage(messageId, key.RotorCount);
-            if (!DecryptionRegistry.IsDecrypted(messageId) && DecryptionRegistry.GetState(messageId) != null)
+            var saved = DecryptionRegistry.GetState(messageId);
+            string ciphertext = saved?.Ciphertext;
+            if (ciphertext != null)
             {
-                ciphertext = DecryptionRegistry.GetState(messageId).Ciphertext;
+                string original = string.IsNullOrEmpty(saved.Plaintext) ? preprocessed : MessagePreprocessor.Preprocess(saved.Plaintext);
+                key = daily.KeyForStoredCiphertext(original, messageId, ciphertext, out positions);
                 Debug.Log($"{LogTag}.OnStart: ciphertext from registry, len={ciphertext.Length}");
-                keyInfo = EnigmaKeyDescription.Get(key, positions);
             }
             else
             {
                 Debug.Log($"{LogTag}.OnStart: ciphertext from re-encrypt");
                 var state = EnigmaCipherEngine.CreateState(key, positions);
                 ciphertext = EnigmaCipherEngine.Process(preprocessed, state);
-                keyInfo = EnigmaKeyDescription.Get(key, positions);
             }
 
             ctx.Ciphertext = ciphertext;
-            ctx.KeyInfo = keyInfo;
+            ctx.KeyInfo = EnigmaKeyDescription.Get(key, positions);
             ctx.GroupedCiphertext = MessagePreprocessor.FormatCiphertext(ciphertext);
 
             Debug.Log($"{LogTag}.OnStart: rawLen={rawText.Length}, ciphertextLen={ciphertext.Length}, messageId='{messageId}'");

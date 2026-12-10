@@ -81,7 +81,8 @@ namespace EnigmaMod.Patches
                 var key = daily.ToEnigmaKey();
                 string positions = DailyKey.PositionsForMessage(messageId, key.RotorCount);
 
-                ciphertext = DecryptionRegistry.GetCiphertext(messageId);
+                var saved = DecryptionRegistry.GetState(messageId);
+                ciphertext = saved?.Ciphertext;
                 if (ciphertext == null)
                 {
                     Debug.Log($"{LogTag}.GetFormattedMessageContents: ciphertext from re-encrypt");
@@ -90,6 +91,8 @@ namespace EnigmaMod.Patches
                 }
                 else
                 {
+                    string original = string.IsNullOrEmpty(saved.Plaintext) ? preprocessed : MessagePreprocessor.Preprocess(saved.Plaintext);
+                    key = daily.KeyForStoredCiphertext(original, messageId, ciphertext, out positions);
                     Debug.Log($"{LogTag}.GetFormattedMessageContents: ciphertext from registry, len={ciphertext.Length}");
                 }
 
