@@ -1,0 +1,51 @@
+ManifestFileVersion: 0
+CRC: 1558183027
+Hashes:
+  AssetFileHash:
+    serializedVersion: 2
+    Hash: 5f2f03a81df76da375bf482edb1c3b1e
+  TypeTreeHash:
+    serializedVersion: 2
+    Hash: 1fea58cda2744295a200e19bffa6473b
+HashAppended: 0
+ClassTypes:
+- Class: 1
+  Script: {instanceID: 0}
+- Class: 4
+  Script: {instanceID: 0}
+- Class: 21
+  Script: {instanceID: 0}
+- Class: 23
+  Script: {instanceID: 0}
+- Class: 28
+  Script: {instanceID: 0}
+- Class: 33
+  Script: {instanceID: 0}
+- Class: 43
+  Script: {instanceID: 0}
+- Class: 48
+  Script: {instanceID: 0}
+- Class: 65
+  Script: {instanceID: 0}
+- Class: 82
+  Script: {instanceID: 0}
+- Class: 205
+  Script: {instanceID: 0}
+SerializeReferenceClassIdentifiers: []
+Assets:
+- Assets/EnigmaM4Validation/Prefabs/Rotors/UKW_C_Dunn.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_V.prefab
+- Assets/EnigmaM4Validation/Prefabs/Enigma_M4_Model.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_VI.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_IV.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/UKW_B_Dunn.prefab
+- Assets/EnigmaM4Validation/Prefabs/Enigma_M4_Walzenkasten.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_I.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_Gamma.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_II.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_Beta.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_VII.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_III.prefab
+- Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_VIII.prefab
+- Assets/EnigmaM4Validation/Prefabs/Enigma_M4_Stecker_Plug.prefab
+Dependencies: []

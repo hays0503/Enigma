@@ -8,7 +8,8 @@
   ],
   "assemblyName": "EnigmaMod",
   "permissions": [
-    "Reflection"
+    "Reflection",
+    "IO"
   ],
   "steamFileId": 3752406265
 }

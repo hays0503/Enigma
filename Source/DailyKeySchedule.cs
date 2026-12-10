@@ -216,9 +216,6 @@ namespace EnigmaMod
             };
         }
 
-        /// <summary>Walzenlage for display, e.g. "III II I  Beta".</summary>
-        public string Walzenlage => string.Join(" ", Rotors) + (ThinRotor == null ? string.Empty : "  " + ThinRotor);
-
         /// <summary>UKW for display, e.g. "b (thin)".</summary>
         public string Ukw => ThinRotor == null ? ThinReflector : ThinReflector.ToLowerInvariant() + " (thin)";
 

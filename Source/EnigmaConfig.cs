@@ -11,6 +11,7 @@ namespace EnigmaMod
     public class EnigmaConfig
     {
         public bool SoundEnabled = true;
+        public bool PreviewM4BeforeTriton;
         public bool TickSoundEnabled = true;
         public bool PerCharAnimation = true;
         public float DecryptSpeedMultiplier = 1f;

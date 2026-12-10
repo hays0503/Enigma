@@ -207,16 +207,5 @@ namespace EnigmaMod
                 default: return "Positions";
             }
         }
-
-        /// <summary>Label of the "Энигма" entry in the radio-room station menu.</summary>
-        public static string GetEnigmaStationLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Enigma";
-                case "russian": return "Энигма";
-                default: return "Enigma";
-            }
-        }
     }
 }

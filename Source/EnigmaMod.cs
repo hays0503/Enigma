@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using UBOAT.Game;
@@ -55,40 +54,7 @@ namespace EnigmaMod
                         }
                     }
                 }
-                // StationActionPatch injects the "Энигма" action into the list the
-                // character orders menu reads (3-arg Activator.GetActionInfos).
-                // GetActionInfos is overloaded, so the attribute scan (name only)
-                // cannot resolve it; patch the exact overload here.
-                try
-                {
-                    var getActionInfos = AccessTools.Method(
-                        typeof(UBOAT.Game.Scene.Characters.Activators.Activator),
-                        "GetActionInfos",
-                        new[]
-                        {
-                            typeof(UBOAT.Game.Scene.Characters.PlayableCharacter),
-                            typeof(UBOAT.Game.Scene.Characters.Activators.ActionContext),
-                            typeof(bool)
-                        });
-                    if (getActionInfos != null)
-                    {
-                        var postfix = new HarmonyMethod(typeof(Patches.StationActionPatch).GetMethod(
-                            "GetActionInfosPostfix",
-                            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public));
-                        harmony.Patch(getActionInfos, postfix: postfix);
-                        Debug.Log("[EnigmaMod]   Patched: Activator.GetActionInfos (3-arg, explicit)");
-                    }
-                    else
-                    {
-                        Debug.LogWarning("[EnigmaMod]   FAIL: Activator.GetActionInfos 3-arg overload not found");
-                    }
-                }
-                catch (Exception e)
-                {
-                    Debug.LogWarning("[EnigmaMod]   FAIL patching Activator.GetActionInfos: " + e.Message);
-                }
-
-                Debug.Log($"[EnigmaMod] Manual patching complete.");
+                Debug.Log("[EnigmaMod] Patching complete.");
 
                 // Двойная загрузка: игра может скомпилировать и загрузить сборку мода повторно
                 // (boot + вход в кампанию). Живая копия держит патчи и стейты, старая остаётся
@@ -97,8 +63,8 @@ namespace EnigmaMod
                 ReportDuplicateAssemblies();
                 DecryptionRegistry.AdoptFromOtherCopies();
 
-                // Install the bundled Enigma UI panel when the Main Scene loads.
-                global::EnigmaMod.UI.EnigmaUiBootstrap.Hook();
+                // The 3D M4 on the radio-room desk (Funkraum) is the only machine UI.
+                global::EnigmaMod.UI.FunkraumEnigma.Install();
             }
             catch (Exception e)
             {
