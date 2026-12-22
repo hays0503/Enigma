@@ -1,5 +1,5 @@
+using System;
 using System.Reflection;
-using System.Linq;
 using DWS.Common.InjectionFramework;
 using UBOAT.Game.Core.Data;
 using UnityEngine;
@@ -9,27 +9,53 @@ namespace EnigmaMod
     public static class Localization
     {
         private static bool loggedLanguage;
+        private static string cachedDetected;
+        private static string lastOverride;
+        private static string cachedResolved;
+
+        public static string NormalizeLanguage(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "english";
+            string s = raw.Trim().ToLowerInvariant();
+            if (s.StartsWith("ru", StringComparison.Ordinal)) return "russian";
+            if (s.StartsWith("de", StringComparison.Ordinal) || s.StartsWith("ger", StringComparison.Ordinal)) return "german";
+            return "english";
+        }
 
         public static string GetCurrentLanguage()
         {
-            if (!string.IsNullOrEmpty(EnigmaConfig.Current.LanguageOverride))
-                return EnigmaConfig.Current.LanguageOverride;
+            string ov = EnigmaConfig.Current.LanguageOverride ?? "";
+            if (!string.IsNullOrEmpty(ov))
+            {
+                if (!string.Equals(ov, lastOverride, StringComparison.Ordinal) || cachedResolved == null)
+                {
+                    lastOverride = ov;
+                    cachedResolved = NormalizeLanguage(ov);
+                }
+                return cachedResolved;
+            }
+            lastOverride = "";
+
+            if (cachedDetected != null)
+                return cachedDetected;
 
             var locale = ScriptableObjectSingleton.LoadSingleton<Locale>();
             string lang = "english";
             if (locale is ILocale ilocale)
             {
-                lang = ilocale.Language?.ToLower() ?? "english";
+                lang = NormalizeLanguage(ilocale.Language);
             }
-            else
+            else if (locale != null)
             {
-                var langField = locale?.GetType().GetProperty("Language") ?? locale?.GetType().GetField("Language") as MemberInfo;
+                var langField = locale.GetType().GetProperty("Language") ?? locale.GetType().GetField("Language") as MemberInfo;
                 if (langField != null)
                 {
                     var val = langField is PropertyInfo pi ? pi.GetValue(locale) : (langField as FieldInfo)?.GetValue(locale);
-                    lang = val?.ToString()?.ToLower() ?? "english";
+                    lang = NormalizeLanguage(val?.ToString());
                 }
             }
+            if (locale != null)
+                cachedDetected = lang;
             if (!loggedLanguage)
             {
                 Debug.Log($"[EnigmaMod] Localization.GetCurrentLanguage: detected '{lang}' (locale={locale?.GetType()?.Name ?? "null"})");
@@ -38,174 +64,34 @@ namespace EnigmaMod
             return lang;
         }
 
-        public static string GetCiphertextLabel()
+        public static bool IsRussian => GetCurrentLanguage() == "russian";
+        public static bool IsGerman => GetCurrentLanguage() == "german";
+
+        public static string Tr(string ru, string de, string en)
         {
             switch (GetCurrentLanguage())
             {
-                case "german": return "CHIFFRAT";
-                case "russian": return "ШИФРОГРАММА";
-                default: return "CIPHERTEXT";
+                case "russian": return ru;
+                case "german": return de;
+                default: return en;
             }
         }
 
-        public static string GetPressSpaceLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Drücken Sie LEERTASTE zum Entschlüsseln";
-                case "russian": return "Нажмите ПРОБЕЛ для расшифровки";
-                default: return "Press SPACE to decrypt";
-            }
-        }
-
-        public static string GetDecryptingLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Entschlüssle";
-                case "russian": return "Расшифровка";
-                default: return "Decrypting";
-            }
-        }
-
-        public static string GetDecryptedLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "ENTSCHLÜSSELT";
-                case "russian": return "РАСШИФРОВАНО";
-                default: return "DECRYPTED";
-            }
-        }
-
-        public static string GetUndecryptedLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Nicht entschlüsselt";
-                case "russian": return "Не расшифровано";
-                default: return "Not decrypted";
-            }
-        }
-
-        public static string GetDecryptionCompleteMessage()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Funknachricht entschlüsselt";
-                case "russian": return "Радиограмма расшифрована";
-                default: return "Radio message decoded";
-            }
-        }
-
-        public static string GetPausedLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "[PAUSE]";
-                case "russian": return "[ПАУЗА]";
-                default: return "[PAUSED]";
-            }
-        }
-
-        public static string GetHoursLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Std";
-                case "russian": return "ч";
-                default: return "h";
-            }
-        }
-
-        public static string GetMinutesLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Min";
-                case "russian": return "м";
-                default: return "m";
-            }
-        }
-
-        public static string GetSecondsLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Sek";
-                case "russian": return "с";
-                default: return "s";
-            }
-        }
-
-        public static string GetKeyHeaderLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "SCHLÜSSEL";
-                case "russian": return "КЛЮЧ";
-                default: return "KEY";
-            }
-        }
-
-        public static string GetRotorsLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Walzen";
-                case "russian": return "Роторы";
-                default: return "Rotors";
-            }
-        }
-
-        public static string GetReflectorLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Reflektor";
-                case "russian": return "Рефлектор";
-                default: return "Reflector";
-            }
-        }
-
-        public static string GetThinReflectorLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Dünnreflektor";
-                case "russian": return "Тонкий";
-                default: return "Thin";
-            }
-        }
-
-        public static string GetRingLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Ringstellung";
-                case "russian": return "Кольца";
-                default: return "Rings";
-            }
-        }
-
-        public static string GetPlugboardLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Steckerbrett";
-                case "russian": return "Коммутатор";
-                default: return "Plugboard";
-            }
-        }
-
-        public static string GetPositionsLabel()
-        {
-            switch (GetCurrentLanguage())
-            {
-                case "german": return "Stellungen";
-                case "russian": return "Позиции";
-                default: return "Positions";
-            }
-        }
+        public static string GetDecryptingLabel() => Tr("Расшифровка", "Entschlüssle", "Decrypting");
+        public static string GetDecryptedLabel() => Tr("РАСШИФРОВАНО", "ENTSCHLÜSSELT", "DECRYPTED");
+        public static string GetUndecryptedLabel() => Tr("Не расшифровано", "Nicht entschlüsselt", "Not decrypted");
+        public static string GetDecryptionCompleteMessage() => Tr("Радиограмма расшифрована", "Funkspruch entschlüsselt", "Radio message decoded");
+        public static string GetPausedLabel() => Tr("[ПАУЗА]", "[PAUSE]", "[PAUSED]");
+        public static string GetHoursLabel() => Tr("ч", "Std", "h");
+        public static string GetMinutesLabel() => Tr("м", "Min", "m");
+        public static string GetSecondsLabel() => Tr("с", "Sek", "s");
+        public static string GetKeyHeaderLabel() => Tr("КЛЮЧ", "SCHLÜSSEL", "KEY");
+        public static string GetRotorsLabel() => Tr("Роторы", "Walzen", "Rotors");
+        public static string GetReflectorLabel() => Tr("Отражатель", "Reflektor", "Reflector");
+        public static string GetThinReflectorLabel() => Tr("тонкий", "dünn", "thin");
+        public static string GetRingLabel() => Tr("Кольца", "Ringstellung", "Rings");
+        public static string GetPlugboardLabel() => Tr("Коммутатор", "Steckerbrett", "Plugboard");
+        public static string GetPositionsLabel() => Tr("Окна", "Stellungen", "Positions");
+        public static string GetRadioOperatorFallback() => Tr("Радист", "Funker", "Radio Operator");
     }
 }

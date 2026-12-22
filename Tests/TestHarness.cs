@@ -1,7 +1,7 @@
-// Shared plumbing for the DecryptionRegistry test suites.
+// Shared plumbing for the Enigma test suites.
 //
-// Compiles Source/DecryptionRegistry.cs against Tests/Stubs.cs so the registry
-// can be exercised without Unity. See Tests/run-tests.ps1.
+// Compiles Source/DecryptionRegistry.cs and the cipher core against
+// Tests/Stubs.cs so they can be exercised without Unity. See Tests/run-tests.ps1.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -16,7 +16,16 @@ internal static class TestHarness
     public static int Failed;
 
     public static string TempDir;
-    public static string SavePath;
+    /// <summary>The current career's decryption file (one file per career).</summary>
+    public static string SavePath
+    {
+        get { return Path.Combine(TempDir, "EnigmaMod", DecryptionStore.FileNameFor(CampaignId())); }
+    }
+
+    public static string LegacySavePath
+    {
+        get { return Path.Combine(TempDir, "EnigmaMod", DecryptionStore.LegacyFileName); }
+    }
     public static PlayerCareer Career;
     public static GameTime GameTime;
 
@@ -65,7 +74,7 @@ internal static class TestHarness
 
         t.GetField("initialized", flags).SetValue(null, false);
         t.GetField("loadedCampaignId", flags).SetValue(null, null);
-        t.GetField("savePath", flags).SetValue(null, null);
+        t.GetField("store", flags).SetValue(null, null);
         t.GetField("gameTime", flags).SetValue(null, null);
 
         // Deterministic speed: GetGameSpeed() falls back to cachedGameSpeed on its
@@ -101,12 +110,17 @@ internal static class TestHarness
         DWS.Common.InjectionFramework.InjectionFramework.Instance.Set(Career);
         DWS.Common.InjectionFramework.InjectionFramework.Instance.Set(GameTime);
 
-        SavePath = Path.Combine(TempDir, "EnigmaMod", "decryption.json");
 
         try
         {
             SaveFileTests.Run();
             RegistryTests.Run();
+            CipherTests.Run();
+            DeskWorkflowTests.Run();
+            NavalScheduleTests.Run();
+            DispatchTests.Run();
+            KeyEnvelopeTests.Run();
+            IndicatorNotesTests.Run();
         }
         catch (Exception e)
         {

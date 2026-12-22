@@ -42,14 +42,13 @@ namespace UBOAT.Mods.EnigmaM4
 
         private readonly Dictionary<char, Transform> _sockets = new Dictionary<char, Transform>(26);
         private readonly List<Cord> _cords = new List<Cord>(MaxPairs);
-        private readonly List<GameObject> _staticMeshes = new List<GameObject>(3);
-        private readonly Mesh[] _plugs = new Mesh[3];
-        private readonly Mesh[] _cables = new Mesh[2];
-        private readonly Mesh[] _installed = new Mesh[3];
+        private readonly List<GameObject> _staticMeshes = new List<GameObject>(1);
+        private Mesh _plugs;
+        private Mesh _cables;
+        private Mesh _installed;
         private readonly CombineInstance[] _plugInstances = new CombineInstance[MaxPairs * 2];
         private readonly SteckerCableGeometry _geometry = new SteckerCableGeometry();
         private readonly Vector3[] _path = new Vector3[11];
-        private readonly Vector3[] _farPath = new Vector3[6];
         private Vector3 _attachOffset;
         private Vector3 _laneNear;
         private Vector3 _laneFar;
@@ -79,13 +78,7 @@ namespace UBOAT.Mods.EnigmaM4
 
         private void OnDestroy()
         {
-            foreach (Mesh mesh in _plugs)
-                if (mesh != null)
-                {
-                    if (Application.isPlaying) Destroy(mesh);
-                    else DestroyImmediate(mesh);
-                }
-            foreach (Mesh mesh in _cables)
+            foreach (Mesh mesh in new[] { _plugs, _cables })
                 if (mesh != null)
                 {
                     if (Application.isPlaying) Destroy(mesh);
@@ -97,7 +90,6 @@ namespace UBOAT.Mods.EnigmaM4
         public void AutoBindHierarchy()
         {
             _staticMeshes.Clear();
-            Transform lod0 = transform.Find("Enigma_M4_LOD0");
             foreach (Transform node in GetComponentsInChildren<Transform>(true))
             {
                 if (node.name == "Steckerbrett_Cables_Static")
@@ -105,8 +97,7 @@ namespace UBOAT.Mods.EnigmaM4
                     _staticMeshes.Add(node.gameObject);
                     if (defaultStaticCables == null) defaultStaticCables = node.gameObject;
                 }
-                if (socketsGroup == null && node.name == "Steckerbrett_Sockets_Group" &&
-                    (lod0 == null || node.IsChildOf(lod0)))
+                if (socketsGroup == null && node.name == "Steckerbrett_Sockets_Group")
                     socketsGroup = node;
             }
 
@@ -139,26 +130,16 @@ namespace UBOAT.Mods.EnigmaM4
             _laneNear = transform.InverseTransformPoint(near.position);
             _laneFar = transform.InverseTransformPoint(far.position);
 
-            for (int level = 0; level < 3; level++)
-            {
-                Transform source = plugPrefab.transform.Find("Installed_LOD" + level);
-                Transform target = transform.Find("Stecker_DynamicPlugs_LOD" + level);
-                if (source == null || target == null) return false;
-                _installed[level] = source.GetComponent<MeshFilter>().sharedMesh;
-                if (_installed[level] == null || !_installed[level].isReadable) return false;
-            }
-            for (int level = 0; level < 2; level++)
-            {
-                if (transform.Find("Stecker_DynamicCords_LOD" + level) == null) return false;
-            }
-            for (int level = 0; level < 3; level++)
-            {
-                _plugs[level] = CreateRenderMesh("Stecker_DynamicPlugs_LOD" + level);
-                if (level < 2)
-                    _cables[level] = CreateRenderMesh("Stecker_DynamicCords_LOD" + level);
-            }
+            Transform source = plugPrefab.transform.Find("Installed");
+            MeshFilter installed = source == null ? null : source.GetComponent<MeshFilter>();
+            if (installed == null || installed.sharedMesh == null || !installed.sharedMesh.isReadable ||
+                transform.Find("Stecker_DynamicPlugs") == null || transform.Find("Stecker_DynamicCords") == null)
+                return false;
+            _installed = installed.sharedMesh;
+            _plugs = CreateRenderMesh("Stecker_DynamicPlugs");
+            _cables = CreateRenderMesh("Stecker_DynamicCords");
             if (cableMaterial == null)
-                cableMaterial = transform.Find("Stecker_DynamicCords_LOD0").GetComponent<Renderer>().sharedMaterial;
+                cableMaterial = transform.Find("Stecker_DynamicCords").GetComponent<Renderer>().sharedMaterial;
             _ready = true;
             return true;
         }
@@ -365,23 +346,19 @@ namespace UBOAT.Mods.EnigmaM4
 
         private void RebuildPlugs()
         {
-            for (int level = 0; level < _plugs.Length; level++)
+            int n = 0;
+            for (int slot = 0; slot < _cords.Count; slot++)
             {
-                int n = 0;
-                Mesh installed = _installed[level == 1 ? 2 : level];
-                for (int slot = 0; slot < _cords.Count; slot++)
-                {
-                    if (slot != _heldIndex || !_heldA)
-                        _plugInstances[n++] = CombinePlug(_cords[slot].A, installed);
-                    if (slot != _heldIndex || _heldA)
-                        _plugInstances[n++] = CombinePlug(_cords[slot].B, installed);
-                }
-                _plugs[level].Clear();
-                if (n == 0) continue;
-                var instances = new CombineInstance[n];
-                Array.Copy(_plugInstances, instances, n);
-                _plugs[level].CombineMeshes(instances, true, true, false);
+                if (slot != _heldIndex || !_heldA)
+                    _plugInstances[n++] = CombinePlug(_cords[slot].A, _installed);
+                if (slot != _heldIndex || _heldA)
+                    _plugInstances[n++] = CombinePlug(_cords[slot].B, _installed);
             }
+            _plugs.Clear();
+            if (n == 0) return;
+            var instances = new CombineInstance[n];
+            Array.Copy(_plugInstances, instances, n);
+            _plugs.CombineMeshes(instances, true, true, false);
         }
 
         private CombineInstance CombinePlug(char socket, Mesh installed)
@@ -405,35 +382,22 @@ namespace UBOAT.Mods.EnigmaM4
                 return height != 0 ? height : left.CompareTo(right);
             });
 
-            for (int level = 0; level < _cables.Length; level++)
+            _geometry.Clear();
+            for (int lane = 0; lane < wiringOrder.Count; lane++)
             {
-                _geometry.Clear();
-                for (int lane = 0; lane < wiringOrder.Count; lane++)
-                {
-                    int index = wiringOrder[lane];
-                    Cord cord = _cords[index];
-                    bool onA = index == _heldIndex && _heldA;
-                    bool onB = index == _heldIndex && !_heldA;
-                    Vector3 a = CableAnchor(cord.A, onA);
-                    Vector3 b = CableAnchor(cord.B, onB);
-                    if (onA || onB)
-                        BuildHeldPath(onA ? b : a, onA ? a : b);
-                    else
-                        BuildPath(a, b, lane);
-                    if (level == 0) _geometry.Add(_path, _path.Length, 6);
-                    else
-                    {
-                        _farPath[0] = _path[0];
-                        _farPath[1] = _path[2];
-                        _farPath[2] = _path[4];
-                        _farPath[3] = _path[6];
-                        _farPath[4] = _path[8];
-                        _farPath[5] = _path[10];
-                        _geometry.Add(_farPath, _farPath.Length, 4);
-                    }
-                }
-                _geometry.WriteTo(_cables[level]);
+                int index = wiringOrder[lane];
+                Cord cord = _cords[index];
+                bool onA = index == _heldIndex && _heldA;
+                bool onB = index == _heldIndex && !_heldA;
+                Vector3 a = CableAnchor(cord.A, onA);
+                Vector3 b = CableAnchor(cord.B, onB);
+                if (onA || onB)
+                    BuildHeldPath(onA ? b : a, onA ? a : b);
+                else
+                    BuildPath(a, b, lane);
+                _geometry.Add(_path, _path.Length, 6);
             }
+            _geometry.WriteTo(_cables);
         }
 
         private Vector3 CableAnchor(char socket, bool held)

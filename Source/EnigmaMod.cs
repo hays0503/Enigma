@@ -44,8 +44,15 @@ namespace EnigmaMod
                         var original = AccessTools.Method(targetType, targetMethodName);
                         if (original != null)
                         {
-                            var postfix = new HarmonyMethod(method);
-                            harmony.Patch(original, postfix: postfix);
+                            var hm = new HarmonyMethod(method);
+                            bool isPrefix = method.GetCustomAttributes(typeof(HarmonyPrefix), false).Length > 0;
+                            bool isTranspiler = method.GetCustomAttributes(typeof(HarmonyTranspiler), false).Length > 0;
+                            if (isPrefix)
+                                harmony.Patch(original, prefix: hm);
+                            else if (isTranspiler)
+                                harmony.Patch(original, transpiler: hm);
+                            else
+                                harmony.Patch(original, postfix: hm);
                             Debug.Log($"[EnigmaMod]   Patched: {targetType.Name}.{targetMethodName}");
                         }
                         else

@@ -9,27 +9,11 @@ namespace EnigmaMod
     public static class TypewriterAudio
     {
         private const string LogTag = "[EnigmaMod] TypewriterAudio";
-
-        public static void PlayStart()
-        {
-            if (!EnigmaConfig.Current.SoundEnabled)
-                return;
-
-            try
-            {
-                var sfx = InjectionFramework.Instance.GetInstance<ISoundEffectsDatabase>();
-                sfx?.GetClip("Typewriter")?.Play();
-                Debug.Log($"{LogTag}.PlayStart: played Typewriter sound");
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"{LogTag}.PlayStart: failed — {e.Message}");
-            }
-        }
+        private static bool stopFailureLogged;
 
         public static void PlayTick()
         {
-            if (!EnigmaConfig.Current.TickSoundEnabled)
+            if (!EnigmaConfig.Current.SoundEnabled || !EnigmaConfig.Current.TickSoundEnabled)
                 return;
 
             try
@@ -50,9 +34,13 @@ namespace EnigmaMod
                 var sfx = InjectionFramework.Instance.GetInstance<ISoundEffectsDatabase>();
                 sfx?.GetClip("Typewriter")?.Stop();
             }
-            catch
+            catch (Exception e)
             {
-                // clip type may not support Stop() — sounds are short, they'll stop naturally
+                if (!stopFailureLogged)
+                {
+                    stopFailureLogged = true;
+                    Debug.LogWarning($"{LogTag}.Stop: failed — {e.Message}");
+                }
             }
         }
 
@@ -64,7 +52,8 @@ namespace EnigmaMod
             try
             {
                 var sfx = InjectionFramework.Instance.GetInstance<ISoundEffectsDatabase>();
-                sfx?.GetClip("UI Tick")?.Play();
+                var clip = sfx?.GetClip("Notification") ?? sfx?.GetClip("UI Tick");
+                clip?.Play();
             }
             catch (Exception e)
             {

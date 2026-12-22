@@ -25,10 +25,61 @@ internal static class SaveFileTests
         RefusesToWipeNonEmptySave();
         DifferentCampaign();
         KeepsStateOnParseError();
+        RefusesToWipeUnreadableSave();
+        CareersKeepTheirOwnFiles();
+        MigratesLegacyFile();
+    }
+
+    // 8) One file per career: playing another career must not touch this
+    //    career's progress (the single decryption.json was rewritten with the
+    //    current career's states, so switching careers lost the other one).
+    private static void CareersKeepTheirOwnFiles()
+    {
+        TestHarness.ResetRegistry();
+        TestHarness.SetCampaign("U-47", new DateTime(1939, 9, 1, 8, 0, 0));
+        TestHarness.DeleteSave();
+        DecryptionRegistry.StartDecryption("a-msg", 2, "AB", "HI");
+        string first = TestHarness.SavePath;
+
+        TestHarness.SetCampaign("U-552", new DateTime(1941, 3, 1, 8, 0, 0));
+        TestHarness.DeleteSave();
+        DecryptionRegistry.StartDecryption("b-msg", 2, "CD", "OK");
+        TestHarness.Check("careers: the second career has its own file",
+            TestHarness.SavePath != first && File.Exists(TestHarness.SavePath));
+        string firstText = File.ReadAllText(first);
+        TestHarness.Check("careers: the first career's file is untouched",
+            firstText.Contains("a-msg") && !firstText.Contains("b-msg"), firstText);
+
+        TestHarness.SetCampaign("U-47", new DateTime(1939, 9, 1, 8, 0, 0));
+        TestHarness.Check("careers: back in the first career its message is there",
+            DecryptionRegistry.GetState("a-msg") != null);
+        TestHarness.Check("careers: and the other career's is not",
+            DecryptionRegistry.GetState("b-msg") == null);
+    }
+
+    // 9) The pre-split decryption.json moves into its career's file once and is
+    //    kept as decryption.json.migrated (never deleted).
+    private static void MigratesLegacyFile()
+    {
+        TestHarness.ResetRegistry();
+        TestHarness.SetCampaign("U-99", new DateTime(1940, 6, 1, 8, 0, 0));
+        TestHarness.DeleteSave();
+        DecryptionRegistry.StartDecryption("old-msg", 2, "XY", "NO");
+        string legacyJson = TestHarness.ReadSave();
+        File.Delete(TestHarness.SavePath);
+        File.WriteAllText(TestHarness.LegacySavePath, legacyJson);
+
+        TestHarness.ResetRegistry(); // next game start
+        TestHarness.Check("migration: the old career's message is found",
+            DecryptionRegistry.GetState("old-msg") != null);
+        TestHarness.Check("migration: moved into the career's file", File.Exists(TestHarness.SavePath));
+        TestHarness.Check("migration: old file renamed, not deleted",
+            !File.Exists(TestHarness.LegacySavePath)
+            && File.Exists(TestHarness.LegacySavePath + DecryptionStore.MigratedSuffix));
     }
 
     // 1) Corrupt file: read must not throw, must not modify the file, and a later
-    //    save must recreate a valid Version 2 file.
+    //    save must recreate a valid Version 3 file.
     private static void CorruptFile()
     {
         TestHarness.ResetRegistry();
@@ -43,7 +94,7 @@ internal static class SaveFileTests
 
         DecryptionRegistry.StartDecryption("msg", 4, "ABCD", "WORD");
         string txt = TestHarness.ReadSave();
-        TestHarness.Check("corrupt: new save has Version 2", txt.Contains("\"Version\": 2"), txt);
+        TestHarness.Check("corrupt: new save has Version 3", txt.Contains("\"Version\": 3"), txt);
         TestHarness.Check("corrupt: new save holds the state", txt.Contains("\"MessageId\": \"msg\""), txt);
         TestHarness.Check("corrupt: no temp file left", !File.Exists(TestHarness.SavePath + ".tmp"));
     }
@@ -62,7 +113,7 @@ internal static class SaveFileTests
 
         DecryptionRegistry.StartDecryption("msg", 4, "EFGH", "TEXT");
         string txt = TestHarness.ReadSave();
-        TestHarness.Check("empty: new save has Version 2", txt.Contains("\"Version\": 2"), txt);
+        TestHarness.Check("empty: new save has Version 3", txt.Contains("\"Version\": 3"), txt);
         TestHarness.Check("empty: new save holds the state", txt.Contains("\"MessageId\": \"msg\""), txt);
     }
 
@@ -80,7 +131,7 @@ internal static class SaveFileTests
 
         DecryptionRegistry.StartDecryption("msg", 2, "AB", "HI");
         string txt = TestHarness.ReadSave();
-        TestHarness.Check("legacy: rewritten as Version 2", txt.Contains("\"Version\": 2"), txt);
+        TestHarness.Check("legacy: rewritten as Version 3", txt.Contains("\"Version\": 3"), txt);
         TestHarness.Check("legacy: keeps the campaign", txt.Contains(TestHarness.CampaignId()), txt);
     }
 
@@ -117,6 +168,26 @@ internal static class SaveFileTests
         TestHarness.Check("guard: state still on disk", TestHarness.ReadSave().Contains("\"MessageId\": \"msg\""), TestHarness.ReadSave());
     }
 
+    // 5b) The guard must also hold when the file on disk cannot be read: an
+    //     unreadable file may still hold decryptions, an empty set must not
+    //     replace it (the guard used to read "unreadable" as "nothing to lose").
+    private static void RefusesToWipeUnreadableSave()
+    {
+        TestHarness.ResetRegistry();
+        TestHarness.SetCampaign("U-48", new DateTime(1941, 11, 4, 11, 0, 0));
+
+        const string garbage = "{ \"CampaignId\": broken @@";
+        TestHarness.WriteSave(garbage);
+        DecryptionRegistry.GetState("msg"); // load attempt on the unreadable file
+
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var t = typeof(DecryptionRegistry);
+        ((Dictionary<string, DecryptionState>)t.GetField("states", flags).GetValue(null)).Clear();
+        t.GetMethod("Save", flags).Invoke(null, null);
+
+        TestHarness.Eq("guard: unreadable file not replaced by an empty set", TestHarness.ReadSave(), garbage);
+    }
+
     // 6) A different campaign must not inherit the previous campaign's states,
     //    and the new save must be keyed to the new campaign.
     private static void DifferentCampaign()
@@ -143,11 +214,19 @@ internal static class SaveFileTests
         DecryptionRegistry.StartDecryption("keep", 3, "XYZ", "ABC");
         TestHarness.Check("keep: state created", DecryptionRegistry.GetState("keep") != null);
 
-        // Corrupt the file, then switch campaign so EnsureLoadedForCampaign reloads.
+        // Switch to a career whose own file is unreadable. With one file per
+        // career the in-memory states belong to the previous career: they must
+        // not be carried over (a save would put them into the wrong career's
+        // file), and the unreadable file must stay as it is.
+        TestHarness.SetCampaign("U-77", new DateTime(1942, 2, 1, 8, 0, 0));
         TestHarness.WriteSave("{ broken");
-        TestHarness.SetCampaign("U-99", new DateTime(1942, 1, 1, 8, 0, 0));
         DecryptionRegistry.GetState("other");
+        TestHarness.Check("switch: another career's states are not carried over", DecryptionRegistry.GetState("keep") == null);
+        DecryptionRegistry.StartDecryption("new", 1, "Q", "A");
+        TestHarness.Check("switch: the unreadable file is not replaced by a wrong set",
+            !TestHarness.ReadSave().Contains("\"keep\""), TestHarness.ReadSave());
 
-        TestHarness.Check("keep: in-memory state survives a parse error", DecryptionRegistry.GetState("keep") != null);
+        TestHarness.SetCampaign("U-48", new DateTime(1941, 11, 4, 11, 0, 0));
+        TestHarness.Check("switch: the first career still has its message", DecryptionRegistry.GetState("keep") != null);
     }
 }

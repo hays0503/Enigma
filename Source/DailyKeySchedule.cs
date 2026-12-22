@@ -38,6 +38,39 @@ namespace EnigmaMod
         private static readonly string[] ThinRotors = { "Beta", "Gamma" };
         private static readonly string[] ThinReflectors = { "B", "C" };
         private static readonly DateTime TritonM4Start = new DateTime(1942, 2, 1);
+        // Gamma and the thin reflector c entered service on 1 July 1943;
+        // until then the M4 ran Beta with the thin b.
+        private static readonly DateTime GammaThinCStart = new DateTime(1943, 7, 1);
+
+        // Legacy is intentionally delegated unchanged. Month boundaries restart the pairs.
+        internal static DailyKey ForSheet(Network net, DateTime day, bool m4)
+        {
+            if (net == Network.Legacy) return ForDate(day.Year,day.Month,day.Day);
+            int code=NavalSchedule.Code(day);
+            bool variant=net==Network.Front && code<19411228 || net==Network.Niobe && code<19440901;
+            Network family=variant ? Network.Hydra : net;
+            int seed=(int)family*100000000;
+            int pair=code-(day.Day-1)%2;
+            var inner=new Random(seed+pair);
+            string[] wheels;
+            do { wheels=DrawOrder(inner); } while(!Array.Exists(wheels,IsNaval));
+            var key=new DailyKey {
+                Year=day.Year,Month=day.Month,Day=day.Day,Rotors=wheels,
+                RingSettings=RandomLetters(inner,3),ThinReflector="B",
+                Plugboard=BuildPlugboard(new Random(seed+code+31000000),10),
+                WindowPositions=RandomLetters(new Random((int)net*100000000+code+57000000),3)
+            };
+            if(m4)
+            {
+                bool four=NavalSchedule.Wheels(net,day)==4;
+                var month=new Random(seed+code/100);
+                key.ThinRotor=four && day>=GammaThinCStart ? ThinRotors[month.Next(2)] : "Beta";
+                key.ThinReflector=four && day>=GammaThinCStart ? ThinReflectors[month.Next(2)] : "B";
+                key.RingSettings="A"+key.RingSettings;
+                key.WindowPositions=(four ? RandomLetters(new Random(seed+code+69000000),1) : "A")+key.WindowPositions;
+            }
+            return key;
+        }
 
         public static DailyKey ForDate(int year, int month, int day)
         {
@@ -50,50 +83,80 @@ namespace EnigmaMod
                 key.RingSettings = key.RingSettings.Substring(1);
                 key.WindowPositions = key.WindowPositions.Substring(1);
             }
+            else if (date < GammaThinCStart)
+            {
+                key.ThinRotor = "Beta";
+                key.ThinReflector = "B";
+            }
             return key;
         }
 
-        internal EnigmaKey KeyForStoredCiphertext(string savedPlaintext, string messageId, string ciphertext, out string positions)
+        /// <summary>
+        /// Finds the key and start positions that reproduce <paramref name="ciphertext"/>
+        /// from the message text (<paramref name="messageText"/>, not yet preprocessed).
+        /// Falls back to today's key when no release's rules reproduce it.
+        /// </summary>
+        internal EnigmaKey KeyForStoredCiphertext(string messageText, string messageId, string ciphertext, out string positions)
         {
             var current = ToEnigmaKey();
             positions = PositionsForMessage(messageId, current.RotorCount);
 
-            // Before the transition was modelled, both releases used four rotors for all dates.
+            // Saves from earlier releases hold ciphertext made with the keys those
+            // releases generated for this date, newest first:
+            //  - month-ordered rotors with the thin rotor/UKW drawn freely
+            //    (before Gamma/c were limited to July 1943 onwards);
+            //  - the same on four rotors for every date (before the Triton transition);
+            //  - the unordered draw (before the monthly naval-wheel rule).
             var date = new DateTime(Year, Month, Day);
-            var original = BuildLegacyKey(date);
-            var legacy = original.ToEnigmaKey();
-            if (current.IsFourRotor && OrdersEqual(current.Rotors, legacy.Rotors))
-                return current;
-            if (MatchesCiphertext(current, positions, savedPlaintext, ciphertext))
-                return current;
+            var raw = BuildLegacyKey(date);
+            var ordered = BuildLegacyKey(date);
+            ordered.Rotors = PickMonthOrder(date, ordered.Rotors);
 
-            string legacyPositions = PositionsForMessage(messageId, legacy.RotorCount);
-            if (!current.IsFourRotor)
+            var candidates = new List<EnigmaKey> { current };
+            foreach (var candidate in new[] { ordered.ToEnigmaKey(), raw.ToEnigmaKey() })
             {
-                original.Rotors = PickMonthOrder(date, original.Rotors);
-                var previous = original.ToEnigmaKey();
-                if (!OrdersEqual(previous.Rotors, legacy.Rotors) &&
-                    MatchesCiphertext(previous, legacyPositions, savedPlaintext, ciphertext))
-                {
-                    positions = legacyPositions;
-                    return previous;
-                }
+                if (!candidates.Exists(k => SameKey(k, candidate)))
+                    candidates.Add(candidate);
             }
 
-            if (MatchesCiphertext(legacy, legacyPositions, savedPlaintext, ciphertext))
+            // Text rules, newest first: wire preprocessing, standard preprocessing,
+            // then legacy rules before umlauts were spelled out.
+            string wireText = MessagePreprocessor.PreprocessForWire(messageText);
+            string currentText = MessagePreprocessor.Preprocess(messageText);
+            string legacyText = MessagePreprocessor.PreprocessLegacy(messageText);
+            var modes = new[]
             {
-                positions = legacyPositions;
-                return legacy;
+                new { Text = wireText, Legacy = false },
+                new { Text = currentText, Legacy = false },
+                new { Text = legacyText, Legacy = true },
+            };
+            foreach (var mode in modes)
+            {
+                foreach (var candidate in candidates)
+                {
+                    string candidatePositions = PositionsForMessage(messageId, candidate.RotorCount);
+                    if (MatchesCiphertext(candidate, candidatePositions, mode.Text, ciphertext, mode.Legacy))
+                    {
+                        positions = candidatePositions;
+                        return candidate;
+                    }
+                }
             }
             return current;
         }
 
-        private static bool OrdersEqual(string[] a, string[] b) =>
-            a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+        private static bool SameKey(EnigmaKey a, EnigmaKey b) =>
+            a.ThinRotor == b.ThinRotor && a.ThinReflector == b.ThinReflector &&
+            a.Rotors[0] == b.Rotors[0] && a.Rotors[1] == b.Rotors[1] && a.Rotors[2] == b.Rotors[2];
 
-        private static bool MatchesCiphertext(EnigmaKey key, string positions, string plaintext, string ciphertext) =>
-            string.Equals(EnigmaCipherEngine.Process(plaintext, EnigmaCipherEngine.CreateState(key, positions)),
-                ciphertext, StringComparison.Ordinal);
+        private static bool MatchesCiphertext(EnigmaKey key, string positions, string plaintext, string ciphertext, bool legacy)
+        {
+            var state = EnigmaCipherEngine.CreateState(key, positions);
+            string produced = legacy
+                ? EnigmaCipherEngine.ProcessLegacy(plaintext, state)
+                : EnigmaCipherEngine.Process(plaintext, state);
+            return string.Equals(produced, ciphertext, StringComparison.Ordinal);
+        }
 
         private static int DateSeed(DateTime date) => date.Year * 10000 + date.Month * 100 + date.Day;
 

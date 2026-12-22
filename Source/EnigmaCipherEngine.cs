@@ -231,6 +231,10 @@ namespace EnigmaMod
                 int b = p[1] - 'A';
                 if (a < 0 || a > 25 || b < 0 || b > 25 || a == b)
                     continue;
+                // A socket holds one cable: a pair reusing an already plugged
+                // letter (e.g. "AB AC") is rejected so the board stays an involution.
+                if (map[a] != a || map[b] != b)
+                    continue;
                 map[a] = b;
                 map[b] = a;
             }
@@ -300,8 +304,36 @@ namespace EnigmaMod
             return EnigmaCatalog.Rotors["I"];
         }
 
-        /// <summary>Steps and encodes each letter of <paramref name="text"/>.</summary>
+        /// <summary>
+        /// Steps and encodes each letter A-Z of <paramref name="text"/>. Any other
+        /// character has no key on the machine: it is copied as is and does not
+        /// step the rotors.
+        /// </summary>
         public static string Process(string text, EnigmaState state)
+        {
+            if (string.IsNullOrEmpty(text) || state == null)
+                return text;
+
+            var sb = new StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                if (c < 'A' || c > 'Z')
+                {
+                    sb.Append(c);
+                    continue;
+                }
+                state.Step();
+                sb.Append(state.Process(c));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The stepping of releases before non-letters were skipped: the rotors
+        /// stepped on every character and non-letters were copied as is. Used
+        /// only to recognise ciphertext kept by older saves.
+        /// </summary>
+        internal static string ProcessLegacy(string text, EnigmaState state)
         {
             if (string.IsNullOrEmpty(text) || state == null)
                 return text;

@@ -1,7 +1,7 @@
 {
   "name": "Enigma for UBOAT",
-  "version": "1.0.0",
-  "description": "Adds visual Enigma-style encryption to German messages. Ciphertext is shown above decrypted text in the journal and radio operator view.",
+  "version": "1.0.1",
+  "description": "Adds an interactive 3D Kriegsmarine Enigma M3/M4 cipher station in the radio room with 3D key books, cipher sheets, rotor box, Steckerbrett, and manual Morse decryption workflow.",
   "author": "Modder",
   "supportedGameVersions": [
     "2026.1 patch 21"

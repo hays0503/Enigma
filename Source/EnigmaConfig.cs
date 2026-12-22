@@ -11,12 +11,20 @@ namespace EnigmaMod
     public class EnigmaConfig
     {
         public bool SoundEnabled = true;
-        public bool PreviewM4BeforeTriton;
         public bool TickSoundEnabled = true;
         public bool PerCharAnimation = true;
         public float DecryptSpeedMultiplier = 1f;
 
+        // Who copies the Morse at the radio desk (see ReceptionLevel). Crew operator by default:
+        // most players cannot read Morse by ear.
+        public int ReceptionLevel = (int)global::EnigmaMod.ReceptionLevel.Crew;
+
         public string LanguageOverride = "";
+
+        // Informational logs (registry, journal and radio views, preprocessing)
+        // fire every frame while a message decrypts. Off by default; warnings and
+        // errors are always logged.
+        public bool VerboseLog = false;
 
         private static EnigmaConfig current;
         private static string savePath;
@@ -55,7 +63,7 @@ namespace EnigmaMod
                 if (File.Exists(savePath))
                 {
                     string json = File.ReadAllText(savePath);
-                    current = JsonUtility.FromJson<EnigmaConfig>(json);
+                    current = JsonUtility.FromJson<EnigmaConfig>(json) ?? new EnigmaConfig();
                     Debug.Log($"[EnigmaMod] EnigmaConfig.Load: loaded from '{savePath}'");
                 }
                 else

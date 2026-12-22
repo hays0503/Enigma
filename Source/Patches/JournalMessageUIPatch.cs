@@ -9,6 +9,7 @@ using UBOAT.Game.Sandbox.Messages;
 using UBOAT.Game.Scene.Entities;
 using UBOAT.Game.UI.Journal;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace EnigmaMod.Patches
 {
@@ -34,91 +35,93 @@ namespace EnigmaMod.Patches
 
         private const string LogTag = "[EnigmaMod] JournalMessageUIPatch";
 
+        private static void ResizeContents(TextMeshProUGUI contents)
+        {
+            if (contents == null) return;
+            contents.rectTransform.sizeDelta = new Vector2(contents.rectTransform.sizeDelta.x, contents.preferredHeight);
+            var parent = contents.rectTransform.parent as RectTransform;
+            if (parent != null) LayoutRebuilder.ForceRebuildLayoutImmediate(parent);
+        }
+
+        internal static void ClearActiveInstances()
+        {
+            activeInstances.Clear();
+            RemoveUpdateListenerIfEmpty();
+        }
+
         [HarmonyPatch(typeof(JournalMessageUI), "Start")]
         [HarmonyPostfix]
         private static void OnStart(JournalMessageUI __instance)
         {
-            IMessage clickMsg = MessageField.GetValue(__instance) as IMessage;
-            if (clickMsg != null)
-            {
-                string clickMsgId = PatchHelper.CreateMessageId(clickMsg);
-                bool clickDecrypted = DecryptionRegistry.IsDecrypted(clickMsgId);
-                int clickProgress = DecryptionRegistry.GetProgress(clickMsgId);
-                Debug.Log($"{LogTag}[CLICK] OnStart: messageId='{clickMsgId}', isDecrypted={clickDecrypted}, progress={clickProgress}");
-            }
+            if (MessageField == null || ContentsField == null)
+                return;
 
-            PlayerShip playerShip = PatchHelper.GetPlayerShip();
             IMessage message = MessageField.GetValue(__instance) as IMessage;
+            PlayerShip playerShip = PatchHelper.GetPlayerShip();
             if (message == null || playerShip == null)
             {
-                Debug.Log($"{LogTag}.OnStart: SKIP — message={message != null}, playerShip={playerShip != null}");
+                EnigmaLog.Info($"{LogTag}.OnStart: SKIP — message={message != null}, playerShip={playerShip != null}");
                 return;
             }
 
             TextMeshProUGUI contents = ContentsField.GetValue(__instance) as TextMeshProUGUI;
             if (contents == null)
             {
-                Debug.Log($"{LogTag}.OnStart: SKIP — contents TMP field is null");
+                EnigmaLog.Info($"{LogTag}.OnStart: SKIP — contents TMP field is null");
                 return;
             }
 
-            Debug.Log($"{LogTag}.OnStart: senderName='{message.SenderName}', senderCountry={message.Sender?.Country?.CountryCode ?? "NULL"}, encMethod={message.EncryptionMethod}");
+            EnigmaLog.Info($"{LogTag}.OnStart: senderName='{message.SenderName}', senderCountry={message.Sender?.Country?.CountryCode ?? "NULL"}, encMethod={message.EncryptionMethod}");
 
             bool shouldEncrypt = PatchHelper.ShouldEncrypt(message, playerShip, "Journal");
             if (!shouldEncrypt)
                 return;
 
             string rawText = message.GetFormattedContents();
-            string preprocessed = MessagePreprocessor.Preprocess(rawText);
+            if (string.IsNullOrEmpty(MessagePreprocessor.PreprocessForWire(rawText)))
+            {
+                contents.text = UI.FunkraumEnigma.EmptyTraffic;
+                return;
+            }
             string messageId = PatchHelper.CreateMessageId(message);
             var ctx = new JournalContext { MessageId = messageId };
 
-            var daily = DailyKey.ForDate(message.Date.Year, message.Date.Month, message.Date.Day);
-            var key = daily.ToEnigmaKey();
-            string positions = DailyKey.PositionsForMessage(messageId, key.RotorCount);
-            var saved = DecryptionRegistry.GetState(messageId);
-            string ciphertext = saved?.Ciphertext;
-            if (ciphertext != null)
-            {
-                string original = string.IsNullOrEmpty(saved.Plaintext) ? preprocessed : MessagePreprocessor.Preprocess(saved.Plaintext);
-                key = daily.KeyForStoredCiphertext(original, messageId, ciphertext, out positions);
-                Debug.Log($"{LogTag}.OnStart: ciphertext from registry, len={ciphertext.Length}");
-            }
-            else
-            {
-                Debug.Log($"{LogTag}.OnStart: ciphertext from re-encrypt");
-                var state = EnigmaCipherEngine.CreateState(key, positions);
-                ciphertext = EnigmaCipherEngine.Process(preprocessed, state);
-            }
-
+            var traffic=NativeRadioArrivalPatch.Read(message,messageId,rawText);
+            var saved=DecryptionRegistry.GetState(messageId);
+            string ciphertext=traffic.Ciphertext;
             ctx.Ciphertext = ciphertext;
-            ctx.KeyInfo = EnigmaKeyDescription.Get(key, positions);
+            ctx.KeyInfo = EnigmaKeyDescription.Get(traffic.Key,traffic.Positions);
             ctx.GroupedCiphertext = MessagePreprocessor.FormatCiphertext(ciphertext);
 
-            Debug.Log($"{LogTag}.OnStart: rawLen={rawText.Length}, ciphertextLen={ciphertext.Length}, messageId='{messageId}'");
+            EnigmaLog.Info($"{LogTag}.OnStart: rawLen={rawText.Length}, ciphertextLen={ciphertext.Length}, messageId='{messageId}'");
 
             DecryptionRegistry.Init();
-            activeInstances[__instance] = ctx;
+            if (!DecryptionRegistry.IsDecrypted(messageId) && UI.FunkraumEnigma.ManualTraffic(ciphertext, saved))
+            {
+                activeInstances.Remove(__instance);
+                bool offered = UI.FunkraumEnigma.OfferRadiogram(traffic);
+                contents.text = UI.FunkraumEnigma.ReceptionNotice(messageId, offered);
+                ResizeContents(contents);
+                return;
+            }
 
             if (!DecryptionRegistry.IsDecrypted(messageId))
             {
-                if (DecryptionRegistry.GetState(messageId) == null)
-                {
-                    DecryptionRegistry.StartDecryption(messageId, ciphertext.Length, ciphertext, rawText);
-                    TypewriterAudio.PlayStart();
-                }
+                activeInstances[__instance] = ctx;
+                string legacyHeader = UI.FunkraumEnigma.LegacyNotice() + ctx.KeyInfo;
 
                 int revealed = DecryptionRegistry.GetProgress(messageId);
 
                 if (revealed <= 0)
                 {
-                    Debug.Log($"{LogTag}.OnStart: showing ENCRYPTED (no progress yet)");
-                    contents.text = $"{ctx.KeyInfo}<color=#888888><size=75%>{ctx.GroupedCiphertext}</size></color>\n\n<color=#888888>{Localization.GetUndecryptedLabel()}</color>";
+                    EnigmaLog.Info($"{LogTag}.OnStart: showing ENCRYPTED (no progress yet)");
+                    contents.text = $"{legacyHeader}<color=#888888><size=75%>{ctx.GroupedCiphertext}</size></color>\n\n<color=#888888>{Localization.GetUndecryptedLabel()}</color>";
                 }
                 else if (revealed >= ciphertext.Length)
                 {
-                    Debug.Log($"{LogTag}.OnStart: showing DECRYPTED (progress complete)");
+                    EnigmaLog.Info($"{LogTag}.OnStart: showing DECRYPTED (progress complete)");
                     ctx.DisplayedChars = rawText.Length;
+                    activeInstances.Remove(__instance);
                     contents.text = $"{ctx.KeyInfo}==== {Localization.GetDecryptedLabel()} ====\n{rawText}";
                 }
                 else
@@ -130,20 +133,22 @@ namespace EnigmaMod.Patches
                     string bar = PatchHelper.BuildProgressBar(revealed, ciphertext.Length);
                     string remaining = PatchHelper.FormatRemainingTime(DecryptionRegistry.GetEstimatedTimeRemaining(messageId));
                     string eta = string.IsNullOrEmpty(remaining) ? "" : $"  <color=#888888>{remaining}</color>";
-                    contents.text = $"{ctx.KeyInfo}<color=#888888><size=75%>{ctx.GroupedCiphertext}</size></color>\n\n{bar}  {percent}%{eta}\n{new string('=', 28)}\n{Localization.GetDecryptingLabel()}: {revealed}/{ciphertext.Length}\n\n{revealedText}<color=#00ff00>|</color>";
+                    contents.text = $"{legacyHeader}<color=#888888><size=75%>{ctx.GroupedCiphertext}</size></color>\n\n{bar}  {percent}%{eta}\n{new string('=', 28)}\n{Localization.GetDecryptingLabel()}: {revealed}/{ciphertext.Length}\n\n{revealedText}<color=#E6B84C>|</color>";
                 }
 
-                RegisterUpdateListener();
+                if (activeInstances.ContainsKey(__instance))
+                    RegisterUpdateListener();
             }
             else
             {
+                activeInstances.Remove(__instance);
                 string plaintext = DecryptionRegistry.GetPlaintext(messageId);
-                Debug.Log($"{LogTag}.OnStart: already decrypted — plaintextLen={plaintext?.Length ?? 0}");
+                EnigmaLog.Info($"{LogTag}.OnStart: already decrypted — plaintextLen={plaintext?.Length ?? 0}");
                 if (plaintext != null)
                     contents.text = $"{ctx.KeyInfo}==== {Localization.GetDecryptedLabel()} ====\n{plaintext}";
             }
 
-            contents.rectTransform.sizeDelta = new Vector2(contents.rectTransform.sizeDelta.x, contents.preferredHeight);
+            ResizeContents(contents);
         }
 
         private static void RegisterUpdateListener()
@@ -161,12 +166,12 @@ namespace EnigmaMod.Patches
             if (registeredQueue != null)
             {
                 try { registeredQueue.RemoveUpdateListener(UpdateDecryption); } catch (Exception e) { Debug.LogWarning($"{LogTag}.RegisterUpdateListener: stale queue remove failed — {e.Message}"); }
-                Debug.Log($"{LogTag}.RegisterUpdateListener: ExecutionQueue instance changed, re-registering");
+                EnigmaLog.Info($"{LogTag}.RegisterUpdateListener: ExecutionQueue instance changed, re-registering");
             }
 
             eq.AddUpdateListener(UpdateDecryption);
             registeredQueue = eq;
-            Debug.Log($"{LogTag}.RegisterUpdateListener: registered");
+            EnigmaLog.Info($"{LogTag}.RegisterUpdateListener: registered");
         }
 
         private static void RemoveUpdateListenerIfEmpty()
@@ -178,7 +183,7 @@ namespace EnigmaMod.Patches
             if (eq != null && ReferenceEquals((object)eq, (object)registeredQueue))
             {
                 eq.RemoveUpdateListener(UpdateDecryption);
-                Debug.Log($"{LogTag}.RemoveUpdateListenerIfEmpty: removed");
+                EnigmaLog.Info($"{LogTag}.RemoveUpdateListenerIfEmpty: removed");
             }
             registeredQueue = null;
         }
@@ -210,7 +215,7 @@ namespace EnigmaMod.Patches
                     {
                         ctx.DisplayedChars = plaintext.Length;
                         contents.text = $"{ctx.KeyInfo}==== {Localization.GetDecryptedLabel()} ====\n{plaintext}";
-                        contents.rectTransform.sizeDelta = new Vector2(contents.rectTransform.sizeDelta.x, contents.preferredHeight);
+                        ResizeContents(contents);
                         TypewriterAudio.PlayComplete();
                     }
                     toRemove.Add(kv.Key);
@@ -231,12 +236,13 @@ namespace EnigmaMod.Patches
                 string eta = string.IsNullOrEmpty(remaining) ? "" : $"  <color=#888888>{remaining}</color>";
 
                 int displayChars;
+                bool advanced = false;
                 if (EnigmaConfig.Current.PerCharAnimation)
                 {
                     if (ctx.DisplayedChars < targetChars)
                     {
                         ctx.DisplayedChars++;
-                        TypewriterAudio.PlayTick();
+                        advanced = true;
                     }
                     displayChars = ctx.DisplayedChars;
                 }
@@ -252,16 +258,18 @@ namespace EnigmaMod.Patches
                 if (!EnigmaConfig.Current.PerCharAnimation || now - ctx.LastRefreshTick >= 500000)
                 {
                     ctx.LastRefreshTick = now;
-                    var tmpContents = ContentsField.GetValue(instance) as TextMeshProUGUI;
+                    if (advanced) TypewriterAudio.PlayTick();
+                    var tmpContents = ContentsField != null ? ContentsField.GetValue(instance) as TextMeshProUGUI : null;
                     if (tmpContents != null)
                     {
-                        tmpContents.text = $"{ctx.KeyInfo}<color=#888888><size=75%>{MessagePreprocessor.FormatCiphertext(state.Ciphertext)}</size></color>\n\n{bar}  {percent}%{eta}\n{new string('=', 28)}\n{Localization.GetDecryptingLabel()}: {progress}/{state.TotalChars}\n\n{revealedText}<color=#00ff00>|</color>";
-                        tmpContents.rectTransform.sizeDelta = new Vector2(tmpContents.rectTransform.sizeDelta.x, tmpContents.preferredHeight);
+                        string legacyHeader = UI.FunkraumEnigma.LegacyNotice() + ctx.KeyInfo;
+                        tmpContents.text = $"{legacyHeader}<color=#888888><size=75%>{MessagePreprocessor.FormatCiphertext(state.Ciphertext)}</size></color>\n\n{bar}  {percent}%{eta}\n{new string('=', 28)}\n{Localization.GetDecryptingLabel()}: {progress}/{state.TotalChars}\n\n{revealedText}<color=#E6B84C>|</color>";
+                        ResizeContents(tmpContents);
                     }
                 }
                 else if (ctx.DisplayedChars % 5 == 1)
                 {
-                    Debug.Log($"{LogTag}.UpdateDecryption: throttled refresh (skip), displayedChars={ctx.DisplayedChars}/{targetChars}, elapsedMs={(now - ctx.LastRefreshTick) / 10000}");
+                    EnigmaLog.Info($"{LogTag}.UpdateDecryption: throttled refresh (skip), displayedChars={ctx.DisplayedChars}/{targetChars}, elapsedMs={(now - ctx.LastRefreshTick) / 10000}");
                 }
             }
 

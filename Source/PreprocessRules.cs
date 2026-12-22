@@ -32,10 +32,12 @@ namespace EnigmaMod
     {
         public static LanguageRules ForLanguage(string lang)
         {
-            switch (lang.ToLower())
+            switch ((lang ?? "").Trim().ToLowerInvariant())
             {
-                case "german": return German;
-                case "russian": return Russian;
+                case "german":
+                case "de": return German;
+                case "russian":
+                case "ru": return Russian;
                 default: return English;
             }
         }
@@ -72,6 +74,37 @@ namespace EnigmaMod
             "MYRIA",
             true
         );
+
+        // Der Schlüssel M, Verfahren M Allgemein (M.Dv. 32/1): the wording of the navy. The set
+        // above is kept for messages that earlier releases enciphered with it. Ziff. 6 also allows
+        // C for CH and A, O, U for umlauts; the surviving Triton, Medusa and Aegir decrypts write
+        // CH and AE, OE, UE, and so does the mod.
+        private static readonly LanguageRules GermanNavy = new LanguageRules(
+            new Dictionary<char, string>(German.Punct as Dictionary<char, string>) { ['?'] = "UD", ['°'] = "GRAD" },
+            new Dictionary<char, string>
+            {
+                { '0', "NUL" },
+                { '1', "EINS" },
+                { '2', "ZWO" },
+                { '3', "DREI" },
+                { '4', "VIER" },
+                { '5', "FUNF" },
+                { '6', "SECHS" },
+                { '7', "SIEBEN" },
+                { '8', "ACHT" },
+                { '9', "NEUN" },
+            },
+            "NULNUL",
+            "NULNULNUL",
+            "NULNULNULNUL",
+            false
+        );
+
+        internal static LanguageRules ForNavy(string lang)
+        {
+            var rules = ForLanguage(lang);
+            return ReferenceEquals(rules, German) ? GermanNavy : ReferenceEquals(rules, Russian) ? RussianNavy : EnglishNavy;
+        }
 
         private static readonly LanguageRules English = new LanguageRules(
             new Dictionary<char, string>
@@ -138,5 +171,13 @@ namespace EnigmaMod
             "ЧЕТЫРЕНУЛЯ",
             false
         );
+
+        // The same words, but a slash is no dash and a degree sign is not dropped.
+        private static readonly LanguageRules EnglishNavy = With(English, "SLANT", "DEGREES");
+        private static readonly LanguageRules RussianNavy = With(Russian, "ДРОБЬ", "ГРАД");
+
+        private static LanguageRules With(LanguageRules rules, string slash, string degree) => new LanguageRules(
+            new Dictionary<char, string>(rules.Punct as Dictionary<char, string>) { ['/'] = slash, ['°'] = degree },
+            rules.Digits as Dictionary<char, string>, rules.Zero2, rules.Zero3, rules.Zero4, rules.ReplaceChWithQ);
     }
 }

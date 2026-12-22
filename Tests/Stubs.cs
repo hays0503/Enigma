@@ -1,5 +1,6 @@
-// Minimal stand-ins for the Unity / game types that DecryptionRegistry.cs touches.
-// They let the save-file logic be compiled and exercised without the game.
+// Minimal stand-ins for the Unity / game types that the tested sources touch.
+// They let the save-file logic and the cipher core be compiled and exercised
+// without the game.
 using System;
 using System.Collections.Generic;
 
@@ -58,10 +59,28 @@ namespace UBOAT.Game.Sandbox
 
 namespace EnigmaMod
 {
+    // Stub for the real Localization (which reads the game's Locale); tests set
+    // the language that MessagePreprocessor should use.
+    public static class Localization
+    {
+        public static string Language = "english";
+
+        public static string Tr(string ru, string de, string en)
+        {
+            return Language == "russian" ? ru : Language == "german" ? de : en;
+        }
+
+        public static string GetCurrentLanguage()
+        {
+            return Language;
+        }
+    }
+
     // Stub for the real EnigmaConfig (which needs Unity JsonUtility and ModManager).
     public class EnigmaConfig
     {
         public float DecryptSpeedMultiplier = 1f;
+        public bool VerboseLog = false;
 
         private static EnigmaConfig current;
 

@@ -1,12 +1,12 @@
 ManifestFileVersion: 0
-CRC: 1558183027
+CRC: 757732426
 Hashes:
   AssetFileHash:
     serializedVersion: 2
-    Hash: 5f2f03a81df76da375bf482edb1c3b1e
+    Hash: 2d01dc4cdc3b29161e47e472370f45b9
   TypeTreeHash:
     serializedVersion: 2
-    Hash: 1fea58cda2744295a200e19bffa6473b
+    Hash: aacc43dae6325a9c58d778a1384fd0df
 HashAppended: 0
 ClassTypes:
 - Class: 1
@@ -29,8 +29,6 @@ ClassTypes:
   Script: {instanceID: 0}
 - Class: 82
   Script: {instanceID: 0}
-- Class: 205
-  Script: {instanceID: 0}
 SerializeReferenceClassIdentifiers: []
 Assets:
 - Assets/EnigmaM4Validation/Prefabs/Rotors/UKW_C_Dunn.prefab
@@ -48,4 +46,5 @@ Assets:
 - Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_III.prefab
 - Assets/EnigmaM4Validation/Prefabs/Rotors/Rotor_VIII.prefab
 - Assets/EnigmaM4Validation/Prefabs/Enigma_M4_Stecker_Plug.prefab
+- Assets/EnigmaM4Validation/Prefabs/Enigma_M3_Model.prefab
 Dependencies: []

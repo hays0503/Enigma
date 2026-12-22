@@ -15,7 +15,7 @@ namespace EnigmaMod
                 return string.Empty;
 
             var sb = new StringBuilder();
-            sb.Append("<color=#888888><size=60%>");
+            sb.Append("<color=#B8A98E><size=75%>");
             sb.Append("=== ").Append(Localization.GetKeyHeaderLabel()).Append(" ===\n");
             if (!string.IsNullOrEmpty(dateLabel))
                 sb.Append(dateLabel).Append('\n');
@@ -34,14 +34,13 @@ namespace EnigmaMod
         public static string WalzenlageText(this EnigmaKey key)
         {
             string rotors = string.Join(" ", key.Rotors);
-            return key.IsFourRotor ? rotors + "  " + key.ThinRotor : rotors;
+            return key.IsFourRotor ? key.ThinRotor + " " + rotors : rotors;
         }
 
         public static string UkwText(this EnigmaKey key)
         {
-            return key.IsFourRotor
-                ? key.ThinReflector.ToLowerInvariant() + " (thin)"
-                : key.Reflector;
+            if (!key.IsFourRotor) return key.Reflector;
+            return key.ThinReflector + " (" + Localization.GetThinReflectorLabel() + ")";
         }
     }
 }

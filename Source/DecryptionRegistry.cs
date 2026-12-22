@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,11 +16,16 @@ namespace EnigmaMod
     public class DecryptionState
     {
         public string MessageId;
+        public Network Net;
+        public long SentTicks;
+        public string WireText;
+        public bool AwaitingOperator => Net!=Network.Legacy && !IsDecrypted;
         public long StartTick;
         public int TotalChars;
         public bool IsDecrypted;
         public string Ciphertext;
-        public string Plaintext;
+        public string Plaintext, DeskWire, DeskCopy, DeskModel, DeskInk, DeskDate, DeskKey, DeskMorse;
+        public long DeskReceivedUtc;
         public int RevealedCount;
         public float SpeedMultiplier = 1f;
     }
@@ -40,7 +45,7 @@ namespace EnigmaMod
     internal static class DecryptionJson
     {
         /// <summary>Version written by <see cref="Write"/>.</summary>
-        public const int SaveVersion = 2;
+        public const int SaveVersion = 3;
 
         public static string Write(DecryptionSaveData data)
         {
@@ -59,6 +64,9 @@ namespace EnigmaMod
                     first = false;
                     sb.Append("\n        {\"MessageId\": ");
                     AppendEscaped(sb, st.MessageId);
+                    sb.Append(", \"Network\": "); AppendEscaped(sb,st.Net.ToString());
+                    sb.Append(", \"SentTicks\": ").Append(st.SentTicks.ToString(CultureInfo.InvariantCulture));
+                    sb.Append(", \"WireText\": "); AppendEscaped(sb,st.WireText);
                     sb.Append(", \"StartTick\": ").Append(st.StartTick.ToString(CultureInfo.InvariantCulture));
                     sb.Append(", \"TotalChars\": ").Append(st.TotalChars.ToString(CultureInfo.InvariantCulture));
                     sb.Append(", \"IsDecrypted\": ").Append(st.IsDecrypted ? "true" : "false");
@@ -66,6 +74,14 @@ namespace EnigmaMod
                     AppendEscaped(sb, st.Ciphertext);
                     sb.Append(", \"Plaintext\": ");
                     AppendEscaped(sb, st.Plaintext);
+                    sb.Append(", \"DeskWire\": "); AppendEscaped(sb,st.DeskWire);
+                    sb.Append(", \"DeskCopy\": "); AppendEscaped(sb,st.DeskCopy);
+                    sb.Append(", \"DeskMorse\": "); AppendEscaped(sb,st.DeskMorse);
+                    sb.Append(", \"DeskModel\": "); AppendEscaped(sb,st.DeskModel);
+                    sb.Append(", \"DeskInk\": "); AppendEscaped(sb,st.DeskInk);
+                    sb.Append(", \"DeskDate\": "); AppendEscaped(sb,st.DeskDate);
+                    sb.Append(", \"DeskKey\": "); AppendEscaped(sb,st.DeskKey);
+                    sb.Append(", \"DeskReceivedUtc\": ").Append(st.DeskReceivedUtc.ToString(CultureInfo.InvariantCulture));
                     sb.Append(", \"RevealedCount\": ").Append(st.RevealedCount.ToString(CultureInfo.InvariantCulture));
                     sb.Append(", \"SpeedMultiplier\": ").Append(st.SpeedMultiplier.ToString("R", CultureInfo.InvariantCulture));
                     sb.Append('}');
@@ -112,11 +128,28 @@ namespace EnigmaMod
                             var st = new DecryptionState();
                             object v;
                             if (sd.TryGetValue("MessageId", out v)) st.MessageId = v as string;
+                            if(data.Version>=3 && sd.TryGetValue("Network",out v))
+                            {
+                                if(!Enum.TryParse(v as string,out st.Net) || !Enum.IsDefined(typeof(Network),st.Net))
+                                    throw new FormatException("Unknown key network");
+                                st.SentTicks=ToLong(sd,"SentTicks");
+                                if(sd.TryGetValue("WireText",out v)) st.WireText=v as string;
+                                if(st.Net!=Network.Legacy && (st.SentTicks<=0 || st.SentTicks>DateTime.MaxValue.Ticks))
+                                    throw new FormatException("Invalid transmission time");
+                            }
                             st.StartTick = ToLong(sd, "StartTick");
                             st.TotalChars = (int)ToLong(sd, "TotalChars");
                             st.IsDecrypted = ToBool(sd, "IsDecrypted");
                             if (sd.TryGetValue("Ciphertext", out v)) st.Ciphertext = v as string;
                             if (sd.TryGetValue("Plaintext", out v)) st.Plaintext = v as string;
+                            if (sd.TryGetValue("DeskWire", out v)) st.DeskWire = v as string;
+                            if (sd.TryGetValue("DeskCopy", out v)) st.DeskCopy = v as string;
+                            if (sd.TryGetValue("DeskMorse", out v)) st.DeskMorse = v as string;
+                            if (sd.TryGetValue("DeskModel", out v)) st.DeskModel = v as string;
+                            if (sd.TryGetValue("DeskInk", out v)) st.DeskInk = v as string;
+                            if (sd.TryGetValue("DeskDate", out v)) st.DeskDate = v as string;
+                            if (sd.TryGetValue("DeskKey", out v)) st.DeskKey = v as string;
+                            st.DeskReceivedUtc = ToLong(sd,"DeskReceivedUtc");
                             st.RevealedCount = (int)ToLong(sd, "RevealedCount");
                             st.SpeedMultiplier = ToFloat(sd, "SpeedMultiplier", 1f);
                             data.States.Add(st);
@@ -125,8 +158,10 @@ namespace EnigmaMod
                 }
                 return data;
             }
-            catch (Exception)
+            catch (Exception e)
             {
+                UnityEngine.Debug.LogWarning("[EnigmaMod] DecryptionJson.Read: unreadable save data ("
+                    + e.GetType().Name + ": " + e.Message + ")");
                 return null;
             }
         }
@@ -233,7 +268,7 @@ namespace EnigmaMod
         private static string ParseString(string s, ref int i)
         {
             i++; // opening quote
-            var sb = new StringBuilder(s.Length - i);
+            var sb = new StringBuilder(32);
             while (i < s.Length)
             {
                 char c = s[i++];
@@ -311,7 +346,8 @@ namespace EnigmaMod
     {
         private static readonly Dictionary<string, DecryptionState> states = new Dictionary<string, DecryptionState>();
         private static readonly object statesLock = new object();
-        private static string savePath;
+        // One file per career; see DecryptionStore.
+        private static DecryptionStore store;
         private static bool initialized;
         private static string loadedCampaignId;
         private static GameTime gameTime;
@@ -325,8 +361,8 @@ namespace EnigmaMod
 
         private static bool TryGetGameTime()
         {
-            // Р’СЃРµРіРґР° РїРµСЂРµСЂР°Р·СЂРµС€Р°РµРј: РїРѕСЃР»Рµ Р·Р°РіСЂСѓР·РєРё СЃРµР№РІР°/СЃРјРµРЅС‹ СЃС†РµРЅС‹ СЃС‚Р°СЂС‹Р№ РёРЅСЃС‚Р°РЅСЃ
-            // GameTime СѓРЅРёС‡С‚РѕР¶Р°РµС‚СЃСЏ, Р·Р°РєРµС€РёСЂРѕРІР°РЅРЅР°СЏ СЃСЃС‹Р»РєР° РІС‹РґР°С‘С‚ Р·Р°РјРѕСЂРѕР¶РµРЅРЅРѕРµ РІСЂРµРјСЏ.
+            // Всегда переразрешаем: после загрузки сейва/смены сцены старый инстанс
+            // GameTime уничтожается, закешированная ссылка выдаёт замороженное время.
             var gt = InjectionFramework.Instance.GetInstance<GameTime>();
             if (gt == null)
             {
@@ -337,7 +373,7 @@ namespace EnigmaMod
             if (!ReferenceEquals(gt, gameTime))
             {
                 if (gameTime != null)
-                    Debug.Log($"{LogTag}.TryGetGameTime: GameTime instance changed (scene reload), currentDateTime={gt.CurrentDateTime:O}");
+                    EnigmaLog.Info($"{LogTag}.TryGetGameTime: GameTime instance changed (scene reload), currentDateTime={gt.CurrentDateTime:O}");
                 gameTime = gt;
             }
             return true;
@@ -363,9 +399,10 @@ namespace EnigmaMod
                                 return s;
                             }
                         }
-                        catch
+                        catch (Exception e) when (e is InvalidCastException || e is FormatException || e is OverflowException)
                         {
-                            // СЃРІРѕР№СЃС‚РІРѕ СЃСѓС‰РµСЃС‚РІСѓРµС‚, РЅРѕ СЌС‚Рѕ РЅРµ С‡РёСЃР»Рѕ (РЅР°РїСЂРёРјРµСЂ, Parameter) вЂ” fallback РЅР° РґРµР»СЊС‚Р°-С‚СЂРµРєРёРЅРі
+                            // The property exists but is not a number (e.g. a Parameter):
+                            // fall back to measuring game time against real time below.
                         }
                     }
                 }
@@ -380,10 +417,10 @@ namespace EnigmaMod
                 long gameDelta = nowGame - lastSpeedGameTick;
                 if (realDelta > 0 && gameDelta >= 0)
                 {
-                    // РЅР° РїР°СѓР·Рµ gameDelta = 0, realDelta СЂР°СЃС‚С‘С‚ вЂ” РЅРµ РїРѕСЂС‚РёРј РєРµС€
+                    // на паузе gameDelta = 0, realDelta растёт — не портим кеш
                     if (gameDelta == 0 && realDelta > 500000)
                     {
-                        Debug.Log($"{LogTag}.GetGameSpeed: pause detected (gameDelta=0, realDelta={realDelta}), keeping cached speed={cachedGameSpeed:F3}");
+                        EnigmaLog.Info($"{LogTag}.GetGameSpeed: pause detected (gameDelta=0, realDelta={realDelta}), keeping cached speed={cachedGameSpeed:F3}");
                         lastSpeedRealTick = nowReal;
                         lastSpeedGameTick = nowGame;
                         return cachedGameSpeed;
@@ -424,18 +461,22 @@ namespace EnigmaMod
 
         public static TimeSpan GetEstimatedTimeRemaining(string messageId)
         {
-            DecryptionState state;
+            Init();
+            EnsureLoadedForCampaign();
+            int remainingChars;
+            float speedMultiplier;
             lock (statesLock)
             {
-                if (!states.TryGetValue(messageId, out state) || state.IsDecrypted)
+                if (!states.TryGetValue(messageId, out var state) || state.IsDecrypted || state.AwaitingOperator)
                     return TimeSpan.Zero;
+                remainingChars = state.TotalChars - Math.Max(state.RevealedCount, 0);
+                speedMultiplier = state.SpeedMultiplier;
             }
 
-            int remainingChars = state.TotalChars - Math.Max(state.RevealedCount, 0);
             if (remainingChars <= 0)
                 return TimeSpan.Zero;
 
-            long remainingGameTicks = remainingChars * GetTicksPerChar(state.SpeedMultiplier);
+            long remainingGameTicks = remainingChars * GetTicksPerChar(speedMultiplier);
             double speed = GetGameSpeed();
 
             if (speed <= 0.001)
@@ -447,13 +488,23 @@ namespace EnigmaMod
             return TimeSpan.FromTicks(remainingRealTicks);
         }
 
+        internal static string DeskFolder
+        {
+            get { Init(); return Path.Combine(store.Directory, "Desk"); }
+        }
+
         public static void Init()
         {
             if (initialized)
                 return;
             initialized = true;
-            savePath = Path.Combine(Application.persistentDataPath, "EnigmaMod", "decryption.json");
-            Debug.Log($"{LogTag}.Init: savePath='{savePath}'");
+            string userData = Application.persistentDataPath;
+            bool isolatedQa = File.Exists(Path.Combine(userData, "Mods", "McpBridge", "qa-hull.txt"));
+            store = new DecryptionStore(isolatedQa
+                ? Path.Combine(userData, "EnigmaSaveQA", "EnigmaMod")
+                : Path.Combine(userData, "EnigmaMod"));
+            EnigmaLog.Info($"{LogTag}.Init: save directory='{store.Directory}'");
+            store.MigrateLegacy();
 
             TryGetGameTime();
             loadedCampaignId = GetCampaignId();
@@ -461,13 +512,13 @@ namespace EnigmaMod
             {
                 // Campaign (PlayerCareer) is injected later; loading now would only
                 // log a bogus mismatch. The real load happens in EnsureLoadedForCampaign.
-                Debug.Log($"{LogTag}.Init: campaign not ready, deferring load until first use");
+                EnigmaLog.Info($"{LogTag}.Init: campaign not ready, deferring load until first use");
                 return;
             }
 
-            Debug.Log($"{LogTag}.Init: campaignId='{loadedCampaignId}'");
+            EnigmaLog.Info($"{LogTag}.Init: campaignId='{loadedCampaignId}'");
             var loaded = new Dictionary<string, DecryptionState>();
-            if (LoadInto(loaded) == LoadResult.Loaded)
+            if (LoadInto(loaded) == DecryptionLoadResult.Loaded)
             {
                 lock (statesLock)
                 {
@@ -479,40 +530,47 @@ namespace EnigmaMod
         }
 
         /// <summary>
-        /// РљР°РјРїР°РЅРёСЏ РјРѕРіР»Р° РїРѕСЏРІРёС‚СЊСЃСЏ РїРѕР·Р¶Рµ Init (РїРѕР·РґРЅСЏСЏ РёРЅСЉРµРєС†РёСЏ PlayerCareer)
-        /// РёР»Рё СЃРјРµРЅРёС‚СЊСЃСЏ (Р·Р°РіСЂСѓР·РєР° РґСЂСѓРіРѕРіРѕ СЃРµР№РІР°). РџРµСЂРµС‡РёС‚С‹РІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёСЏ РёР· С„Р°Р№Р»Р°
-        /// РїСЂРё РїРµСЂРІРѕРј РѕР±СЂР°С‰РµРЅРёРё РїРѕСЃР»Рµ С‚Р°РєРѕР№ СЃРјРµРЅС‹. Р’С‹Р·С‹РІР°С‚СЊ РёР· UI-РїСѓС‚РµР№ (РЅРµ РёР· РіРѕСЂСЏС‡РµРіРѕ С†РёРєР»Р°).
+        /// Кампания могла появиться позже Init (поздняя инъекция PlayerCareer)
+        /// или смениться (загрузка другого сейва). Перечитываем состояния из файла
+        /// при первом обращении после такой смены. Вызывать из UI-путей (не из горячего цикла).
         /// </summary>
         private static void EnsureLoadedForCampaign()
         {
             string currentId = GetCampaignId();
             if (currentId == null)
             {
-                Debug.Log($"{LogTag}.EnsureLoadedForCampaign: campaign not ready, deferring (loaded='{loadedCampaignId}')");
+                EnigmaLog.Info($"{LogTag}.EnsureLoadedForCampaign: campaign not ready, deferring (loaded='{loadedCampaignId}')");
                 return;
             }
             if (string.Equals(currentId, loadedCampaignId, StringComparison.Ordinal))
                 return;
 
-            Debug.Log($"{LogTag}.EnsureLoadedForCampaign: campaign changed '{loadedCampaignId}' -> '{currentId}', reloading states");
+            EnigmaLog.Info($"{LogTag}.EnsureLoadedForCampaign: campaign changed '{loadedCampaignId}' -> '{currentId}', reloading states");
 
             var loaded = new Dictionary<string, DecryptionState>();
             var result = LoadInto(loaded);
 
             lock (statesLock)
             {
-                if (result == LoadResult.Loaded)
+                if (result == DecryptionLoadResult.Loaded)
                 {
                     states.Clear();
                     foreach (var kv in loaded)
                         states[kv.Key] = kv.Value;
                 }
-                else if (result == LoadResult.Mismatch || result == LoadResult.NoFile)
+                else if (result == DecryptionLoadResult.Mismatch || result == DecryptionLoadResult.NoFile
+                    || loadedCampaignId != null)
                 {
+                    // Coming from another career, the in-memory states are that
+                    // career's: never carry them into this career's file. An
+                    // unreadable file here is kept by DecryptionStore.WouldWipe.
+                    if (result == DecryptionLoadResult.ParseError)
+                        Debug.LogWarning($"{LogTag}.EnsureLoadedForCampaign: '{currentId}' file unreadable; starting this career empty, the file is kept");
                     states.Clear();
                 }
                 else
                 {
+                    // First load of this session's career: the states were made in it.
                     Debug.LogWarning($"{LogTag}.EnsureLoadedForCampaign: load failed, keeping {states.Count} in-memory states");
                 }
             }
@@ -523,7 +581,26 @@ namespace EnigmaMod
             AdoptFromOtherCopies();
         }
 
+        /// <summary>For a dispatch sent in parts, only once every part of it is read.</summary>
         public static bool IsDecrypted(string messageId)
+        {
+            if (!IsPartDecrypted(messageId)) return false;
+            lock (statesLock)
+                foreach (var part in FollowingParts(messageId))
+                    if (!part.IsDecrypted) return false;
+            return true;
+        }
+
+        private static List<DecryptionState> FollowingParts(string messageId)
+        {
+            var parts = new List<DecryptionState>();
+            DecryptionState part;
+            for (int n = 2; states.TryGetValue(Transmission.PartId(messageId, n), out part); n++)
+                parts.Add(part);
+            return parts;
+        }
+
+        private static bool IsPartDecrypted(string messageId)
         {
             Init();
             EnsureLoadedForCampaign();
@@ -557,6 +634,7 @@ namespace EnigmaMod
                 {
                     return -1;
                 }
+                if (state.AwaitingOperator) return 0;
                 if (state.IsDecrypted)
                 {
                     return state.TotalChars;
@@ -571,7 +649,8 @@ namespace EnigmaMod
                 long nowTicks = gameTime.CurrentDateTime.Ticks;
                 long elapsedTicks = nowTicks - state.StartTick;
                 long ticksPerChar = GetTicksPerChar(state.SpeedMultiplier);
-                int timeBased = Math.Min(state.TotalChars, Math.Max(0, (int)(elapsedTicks / ticksPerChar)));
+                long rawChars = elapsedTicks <= 0 ? 0L : elapsedTicks / ticksPerChar;
+                int timeBased = rawChars >= state.TotalChars ? state.TotalChars : (int)rawChars;
                 int revealed = Math.Max(timeBased, state.RevealedCount);
                 revealed = Math.Min(state.TotalChars, revealed);
 
@@ -580,7 +659,7 @@ namespace EnigmaMod
                 {
                     state.IsDecrypted = true;
                     state.RevealedCount = state.TotalChars;
-                    Debug.Log($"{LogTag}.GetProgress('{messageId}'): COMPLETE вЂ” marking as decrypted");
+                    EnigmaLog.Info($"{LogTag}.GetProgress('{messageId}'): COMPLETE — marking as decrypted");
                     Save();
                     return revealed;
                 }
@@ -608,7 +687,7 @@ namespace EnigmaMod
             {
                 if (states.ContainsKey(messageId))
                 {
-                    Debug.Log($"{LogTag}.StartDecryption('{messageId}'): already exists, skipping (wasDecrypted={states[messageId].IsDecrypted})");
+                    EnigmaLog.Info($"{LogTag}.StartDecryption('{messageId}'): already exists, skipping (wasDecrypted={states[messageId].IsDecrypted})");
                     return;
                 }
 
@@ -619,7 +698,7 @@ namespace EnigmaMod
                 }
 
                 long startTick = gameTime.CurrentDateTime.Ticks;
-                Debug.Log($"{LogTag}.StartDecryption('{messageId}'): totalChars={totalChars}, startTick={startTick}, now={gameTime.CurrentDateTime:O}");
+                EnigmaLog.Info($"{LogTag}.StartDecryption('{messageId}'): totalChars={totalChars}, startTick={startTick}, now={gameTime.CurrentDateTime:O}");
 
                 states[messageId] = new DecryptionState
                 {
@@ -632,6 +711,18 @@ namespace EnigmaMod
                     RevealedCount = 0,
                     SpeedMultiplier = EnigmaConfig.Current.DecryptSpeedMultiplier
                 };
+            }
+            Save();
+        }
+
+        internal static void RememberTransmission(Transmission dispatch)
+        {
+            Init();
+            EnsureLoadedForCampaign();
+            lock(statesLock)
+            {
+                if(states.ContainsKey(dispatch.Id)) return;
+                for(var part=dispatch;part!=null;part=part.Next) states[part.Id]=part.Snapshot();
             }
             Save();
         }
@@ -655,7 +746,7 @@ namespace EnigmaMod
             {
                 if (states.TryGetValue(messageId, out var s))
                 {
-                    Debug.Log($"{LogTag}.GetCiphertext('{messageId}'): found, len={s.Ciphertext?.Length ?? 0}");
+                    EnigmaLog.Info($"{LogTag}.GetCiphertext('{messageId}'): found, len={s.Ciphertext?.Length ?? 0}");
                     return s.Ciphertext;
                 }
             }
@@ -671,28 +762,61 @@ namespace EnigmaMod
             {
                 if (states.TryGetValue(messageId, out var s))
                 {
-                    Debug.Log($"{LogTag}.GetPlaintext('{messageId}'): found, len={s.Plaintext?.Length ?? 0}");
-                    return s.Plaintext;
+                    EnigmaLog.Info($"{LogTag}.GetPlaintext('{messageId}'): found, len={s.Plaintext?.Length ?? 0}");
+                    string text = s.Plaintext;
+                    foreach (var part in FollowingParts(messageId)) text += part.Plaintext;
+                    return text;
                 }
             }
             Debug.LogWarning($"{LogTag}.GetPlaintext('{messageId}'): not found, returning null");
             return null;
         }
 
+        internal static void CompleteAtDesk(DeskRadiogram message, string paperDate = null)
+        {
+            if (message == null || !message.Completed) return;
+            Init();
+            EnsureLoadedForCampaign();
+            lock (statesLock)
+            {
+                if (states.TryGetValue(message.Id, out var old) && old.IsDecrypted && old.DeskReceivedUtc > 0) return;
+                states[message.Id] = new DecryptionState
+                {
+                    Net=message.Net, SentTicks=message.ReceivedAt.Ticks, WireText=old?.WireText,
+                    MessageId = message.Id, TotalChars = message.Ciphertext.Length,
+                    RevealedCount = message.Ciphertext.Length, IsDecrypted = true,
+                    Ciphertext = message.Ciphertext, Plaintext = message.FormattedPlaintext,
+                    DeskWire = message.Copy.Accepted ? message.Wire : null,
+                    DeskCopy = message.Copy.Accepted ? message.Copy.Text : null,
+                    DeskMorse = message.RecordedMorse,
+                    DeskModel = message.Key.IsFourRotor ? "M4" : "M3",
+                      DeskInk = message.Transcript,
+                      DeskDate = paperDate,
+                      DeskKey = message.IndicatorLamps,
+                    DeskReceivedUtc = message.Copy.Accepted ? DateTime.UtcNow.Ticks : 0,
+                    SpeedMultiplier = 1f
+                };
+            }
+            Save();
+        }
+
+        internal static List<DecryptionState> DeskNotebook()
+        {
+            Init(); EnsureLoadedForCampaign();
+            var result=new List<DecryptionState>();
+            lock(statesLock) foreach(var row in states.Values)
+                if(row.DeskReceivedUtc>0 && row.IsDecrypted)result.Add(row);
+            result.Sort((a,b)=>b.DeskReceivedUtc.CompareTo(a.DeskReceivedUtc));
+            return result;
+        }
+
         private static void Save()
         {
             try
             {
-                if (string.IsNullOrEmpty(savePath))
+                if (store == null)
                     Init();
                 EnsureLoadedForCampaign();
-
-                var dir = Path.GetDirectoryName(savePath);
-                if (!Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                    Debug.Log($"{LogTag}.Save: created directory '{dir}'");
-                }
 
                 string campaignId = GetCampaignId();
                 if (campaignId == null)
@@ -709,7 +833,7 @@ namespace EnigmaMod
                     statesCount = states.Count;
                 }
 
-                if (statesCount == 0 && WouldWipeNonEmptySave(campaignId))
+                if (statesCount == 0 && store.WouldWipe(campaignId))
                 {
                     Debug.LogWarning($"{LogTag}.Save: refusing to overwrite non-empty save with 0 states (campaign='{campaignId}')");
                     return;
@@ -720,10 +844,9 @@ namespace EnigmaMod
                     CampaignId = campaignId,
                     States = statesCopy
                 };
-                string json = DecryptionJson.Write(data);
-                WriteAtomic(json);
+                store.Write(data);
                 loadedCampaignId = campaignId;
-                Debug.Log($"{LogTag}.Save: saved {statesCount} states (campaign='{campaignId}') ({json.Length} bytes)");
+                EnigmaLog.Info($"{LogTag}.Save: saved {statesCount} states (campaign='{campaignId}')");
             }
             catch (Exception e)
             {
@@ -731,113 +854,57 @@ namespace EnigmaMod
             }
         }
 
-        private enum LoadResult { NoFile, Loaded, Mismatch, ParseError }
-
-        /// <summary>
-        /// F5: write via a temp file + replace so a crash mid-write can never
-        /// leave a truncated (unparseable) save behind.
-        /// </summary>
-        private static void WriteAtomic(string json)
-        {
-            string tmp = savePath + ".tmp";
-            File.WriteAllText(tmp, json);
-            try
-            {
-                if (File.Exists(savePath))
-                    File.Replace(tmp, savePath, null);
-                else
-                    File.Move(tmp, savePath);
-            }
-            catch (Exception)
-            {
-                // Fallback for filesystems where Replace is unsupported.
-                File.Copy(tmp, savePath, true);
-                File.Delete(tmp);
-            }
-        }
-
         /// <summary>
         /// Loads states into <paramref name="target"/> without touching the live
         /// dictionary, so a failed or mismatched read can never wipe in-memory state.
         /// </summary>
-        private static LoadResult LoadInto(Dictionary<string, DecryptionState> target)
+        private static DecryptionLoadResult LoadInto(Dictionary<string, DecryptionState> target)
         {
             try
             {
-                if (string.IsNullOrEmpty(savePath))
+                if (store == null)
                     Init();
 
-                if (!File.Exists(savePath))
-                {
-                    Debug.Log($"{LogTag}.Load: no save file at '{savePath}'");
-                    return LoadResult.NoFile;
-                }
-
-                string json = File.ReadAllText(savePath);
-                var data = DecryptionJson.Read(json);
-                if (data == null)
-                {
-                    Debug.LogWarning($"{LogTag}.Load: failed to parse save file (jsonLen={json.Length})");
-                    return LoadResult.ParseError;
-                }
-
-                string storedCampaignId = data.CampaignId;
                 string currentId = GetCampaignId();
-                if (string.IsNullOrEmpty(storedCampaignId) || currentId == null || storedCampaignId != currentId)
+                if (currentId == null)
                 {
-                    Debug.Log($"{LogTag}.Load: CampaignId mismatch (stored='{storedCampaignId}', current='{currentId}')");
-                    return LoadResult.Mismatch;
+                    EnigmaLog.Info($"{LogTag}.Load: campaign not ready");
+                    return DecryptionLoadResult.Mismatch;
                 }
+                DecryptionSaveData data;
+                DecryptionLoadResult result = store.Load(currentId, out data);
+                if (result != DecryptionLoadResult.Loaded)
+                    return result;
+                string storedCampaignId = data.CampaignId;
 
                 if (data.Version < DecryptionJson.SaveVersion)
-                    Debug.Log($"{LogTag}.Load: legacy save (version {data.Version}) -> migrating to {DecryptionJson.SaveVersion}");
+                    EnigmaLog.Info($"{LogTag}.Load: legacy save (version {data.Version}) -> migrating to {DecryptionJson.SaveVersion}");
 
                 foreach (var state in data.States)
                 {
+                    if (state == null || string.IsNullOrEmpty(state.MessageId))
+                        continue;
                     if (state.SpeedMultiplier <= 0)
                     {
-                        Debug.Log($"{LogTag}.Load: '{state.MessageId}' SpeedMultiplier was {state.SpeedMultiplier}, reset to 1 (old save)");
+                        EnigmaLog.Info($"{LogTag}.Load: '{state.MessageId}' SpeedMultiplier was {state.SpeedMultiplier}, reset to 1 (old save)");
                         state.SpeedMultiplier = 1f;
                     }
 
-                    if (!state.IsDecrypted && TryGetGameTime())
+                    if (!state.IsDecrypted && !state.AwaitingOperator && TryGetGameTime())
                     {
                         state.StartTick = gameTime.CurrentDateTime.Ticks - state.RevealedCount * GetTicksPerChar(state.SpeedMultiplier);
                     }
                     target[state.MessageId] = state;
                 }
-                Debug.Log($"{LogTag}.Load: loaded {target.Count} states for campaign '{storedCampaignId}' ({json.Length} bytes)");
+                EnigmaLog.Info($"{LogTag}.Load: loaded {target.Count} states for campaign '{storedCampaignId}'");
                 foreach (var kv in target)
-                    Debug.Log($"{LogTag}.Load:   '{kv.Key}': totalChars={kv.Value.TotalChars}, isDecrypted={kv.Value.IsDecrypted}, startTick={kv.Value.StartTick}, revealed={kv.Value.RevealedCount}");
-                return LoadResult.Loaded;
+                    EnigmaLog.Info($"{LogTag}.Load:   '{kv.Key}': totalChars={kv.Value.TotalChars}, isDecrypted={kv.Value.IsDecrypted}, startTick={kv.Value.StartTick}, revealed={kv.Value.RevealedCount}");
+                return DecryptionLoadResult.Loaded;
             }
             catch (Exception e)
             {
                 Debug.LogError($"{LogTag}.Load: FAILED — {e.Message}");
-                return LoadResult.ParseError;
-            }
-        }
-
-        /// <summary>
-        /// F1 guard: true when writing an empty in-memory set would wipe a save
-        /// file that already holds states for the same campaign.
-        /// </summary>
-        private static bool WouldWipeNonEmptySave(string campaignId)
-        {
-            try
-            {
-                if (string.IsNullOrEmpty(savePath) || !File.Exists(savePath))
-                    return false;
-                var existing = DecryptionJson.Read(File.ReadAllText(savePath));
-                if (existing == null)
-                    return false;
-                if (string.IsNullOrEmpty(existing.CampaignId) || existing.CampaignId != campaignId)
-                    return false;
-                return existing.States != null && existing.States.Count > 0;
-            }
-            catch
-            {
-                return false;
+                return DecryptionLoadResult.ParseError;
             }
         }
 
@@ -882,14 +949,26 @@ namespace EnigmaMod
                             if (mid == null || entry.Value == null || states.ContainsKey(mid))
                                 continue;
                             DecryptionState copy = new DecryptionState();
+                            Type foreignType = entry.Value.GetType();
                             foreach (FieldInfo f in typeof(DecryptionState).GetFields())
-                                f.SetValue(copy, f.GetValue(entry.Value));
+                            {
+                                FieldInfo srcField = foreignType.GetField(f.Name);
+                                // Duplicate mod assemblies have different enum identities.
+                                if(f.Name==nameof(DecryptionState.Net) && srcField!=null)
+                                {
+                                    if(!Enum.TryParse(srcField.GetValue(entry.Value)?.ToString(),out copy.Net))
+                                        throw new FormatException("Unknown network in duplicate assembly");
+                                    continue;
+                                }
+                                if (srcField != null && f.FieldType.IsAssignableFrom(srcField.FieldType))
+                                    f.SetValue(copy, srcField.GetValue(entry.Value));
+                            }
                             states[mid] = copy;
                             adopted++;
                             fromThisCopy++;
                         }
                     }
-                    Debug.Log($"{LogTag}.AdoptFromOtherCopies: +{fromThisCopy} from '{asm.FullName}' (total {adopted})");
+                    EnigmaLog.Info($"{LogTag}.AdoptFromOtherCopies: +{fromThisCopy} from '{asm.FullName}' (total {adopted})");
                 }
                 catch (Exception ex)
                 {

@@ -7,9 +7,10 @@ namespace UBOAT.Mods.EnigmaM4
     {
         public SteckerbrettPatchManager patch;
         public EnigmaM4Controller machine;
-        public Camera inputCamera;
         public AudioClip insertClip;
         public AudioClip pullClip;
+        public AudioClip rejectClip;
+        private char _dragOrigin;
 
         private const float MaxPointerDistance = 2f;
         private const float DoorSeconds = 0.24f;
@@ -20,22 +21,39 @@ namespace UBOAT.Mods.EnigmaM4
         private MaterialPropertyBlock _block;
         private float _doorTarget = -1f;
         private float _opening;
+        internal bool DoorClosed => _doorTarget < 0f && _opening == 0f;
+        internal bool DoorOpen => _doorTarget < 0f && _opening == 1f;
 
         private void Awake()
         {
             if (patch == null) patch = GetComponent<SteckerbrettPatchManager>();
             if (machine == null) machine = GetComponent<EnigmaM4Controller>();
             if (machine != null && machine.steckerDoorPivot == null) machine.AutoBindFromHierarchy();
-            Transform lod0 = transform.Find("Enigma_M4_LOD0");
-            Transform guides = lod0 == null ? null :
-                lod0.Find("Stecker_Cable_Guides") ?? lod0.Find("Enigma_M4_Root/Stecker_Cable_Guides");
-            if (guides != null) _pointerPlane = guides.Find("Stecker_Pointer_Plane");
+            foreach (Transform node in GetComponentsInChildren<Transform>(true))
+            {
+                if (node.name != "Stecker_Cable_Guides") continue;
+                _pointerPlane = node.Find("Stecker_Pointer_Plane");
+                break;
+            }
         }
 
         private void OnDisable()
         {
-            SetHover(null, false);
+            ClearHover();
             if (patch != null) patch.CancelPatch();
+        }
+
+        public void ClearHover()
+        {
+            SetHover(null, false);
+        }
+
+        public void ResetDoorAnimation()
+        {
+            _doorTarget = -1f;
+            _opening = 0f;
+            _dragOrigin = '\0';
+            ClearHover();
         }
 
         private void Update()
@@ -47,10 +65,6 @@ namespace UBOAT.Mods.EnigmaM4
                 machine.SetSteckerDoorOpen(Mathf.SmoothStep(0f, 1f, _opening));
                 if (_opening == _doorTarget) _doorTarget = -1f;
             }
-            if (inputCamera == null) return;
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)) patch.CancelPatch();
-            if (Input.GetKeyDown(KeyCode.Delete)) patch.RemoveHeldCable();
-            HandlePointer(inputCamera.ScreenPointToRay(Input.mousePosition), Input.GetMouseButtonDown(0));
         }
 
         // The host can supply its gameplay camera ray and click state instead of using Unity's mouse directly.
@@ -58,8 +72,9 @@ namespace UBOAT.Mods.EnigmaM4
         {
             if (!isActiveAndEnabled || patch == null || machine == null || machine.steckerDoorPivot == null)
                 return false;
-            bool doorOpen = Quaternion.Angle(Quaternion.identity, machine.steckerDoorPivot.localRotation) >= 84f;
-            int count = Physics.RaycastNonAlloc(ray, _hits, MaxPointerDistance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+            bool doorOpen = DoorOpen;
+            int mask = 1 << gameObject.layer;
+            int count = Physics.RaycastNonAlloc(ray, _hits, MaxPointerDistance, mask, QueryTriggerInteraction.Collide);
             Transform nearest = null;
             float distance = float.PositiveInfinity;
             for (int i = 0; i < count; i++)
@@ -71,6 +86,12 @@ namespace UBOAT.Mods.EnigmaM4
                     continue;
                 nearest = node;
                 distance = _hits[i].distance;
+            }
+            if (nearest != null && distance > 0.003f &&
+                Physics.Raycast(ray, out RaycastHit solidHit, distance - 0.003f, mask, QueryTriggerInteraction.Ignore) &&
+                !solidHit.transform.IsChildOf(nearest))
+            {
+                nearest = null;
             }
 
             if (nearest != null && nearest.name == "Stecker_Door_Handle")
@@ -106,11 +127,21 @@ namespace UBOAT.Mods.EnigmaM4
             char letter = nearest.name[nearest.name.Length - 1];
             SetHover(nearest.Find("Stecker_Hover")?.GetComponent<Renderer>(),
                 !patch.IsHoldingPlug || patch.CanSnap(letter));
+            // Support natural click-drag-release onto a second socket in addition to click-click.
+            if (!click && patch.IsHoldingPlug && _dragOrigin != '\0' && letter != _dragOrigin && Input.GetMouseButtonUp(0))
+            {
+                _dragOrigin = '\0';
+                bool snapped = patch.SnapPatch(letter);
+                AudioClip releaseCue = snapped ? insertClip : rejectClip;
+                EnigmaMod.UI.FunkraumAudio.Play(machine.audioSwitches, releaseCue);
+                return snapped;
+            }
             if (!click) return false;
             bool held = patch.IsHoldingPlug;
             bool succeeded = held ? patch.SnapPatch(letter) : patch.BeginPatch(letter);
-            AudioClip cue = held ? insertClip : pullClip;
-            if (succeeded && cue != null && machine.audioSwitches != null) machine.audioSwitches.PlayOneShot(cue);
+            _dragOrigin = (!held && succeeded) ? letter : '\0';
+            AudioClip cue = succeeded ? (held ? insertClip : pullClip) : rejectClip;
+            EnigmaMod.UI.FunkraumAudio.Play(machine.audioSwitches, cue);
             return succeeded;
         }
 
@@ -121,6 +152,7 @@ namespace UBOAT.Mods.EnigmaM4
                 _opening = Quaternion.Angle(Quaternion.identity, machine.steckerDoorPivot.localRotation) / 90f;
             _doorTarget = (_doorTarget >= 0f ? _doorTarget : _opening) < 0.5f ? 1f : 0f;
             if (_doorTarget == 0f && patch != null) patch.CancelPatch();
+            EnigmaMod.UI.FunkraumAudio.Play(machine.audioLid, machine.lidLatchClip, .6f);
         }
 
         private void SetHover(Renderer next, bool valid)
