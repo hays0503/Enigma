@@ -999,7 +999,7 @@ namespace EnigmaMod.UI
                 }
                 string notice = showSession && Time.unscaledTime < draftNoticeUntil
                     ? Tr("Черновик восстановлен. ", "Entwurf wiederhergestellt. ", "Draft restored. ") +
-                      (reception != null && !reception.Heard ? Tr("Незаконченный приём повторите.", "Unvollständigen Empfang wiederholen.", "Repeat unfinished reception.") : "") + "\n"
+                      (reception != null && reception.Started && !reception.Heard ? Tr("Незаконченный приём повторите.", "Unvollständigen Empfang wiederholen.", "Repeat unfinished reception.") : "") + "\n"
                     : "";
                 string step = showSession ? NextStep() : "";
                 if (showSession && Time.unscaledTime < windowNoticeUntil && WrongRings && machine.CoverClosed && !BoardOpen && !machine.IsExternal4VPlugged)
