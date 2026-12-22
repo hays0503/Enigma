@@ -614,6 +614,13 @@ namespace EnigmaMod.UI
             }
         }
 
+        // Every bookmark is lettered in the same size; the row along the top edge
+        // cuts its cards to their captions.
+        private const float TabLetter=.004f;
+        private static float TabWidth(string caption)=>Mathf.Max(.013f,caption.Length*TabLetter/.88f+.001f);
+
+        private void Tab(Shader shader,int index,string caption)=>Tab(shader,index,caption,TabWidth(caption));
+
         // Only the card mesh is scaled. Print, ray target and edge offsets share
         // the same metre-based frame, including during pickup and page turns.
         private void Tab(Shader shader,int index,string caption,float width,float height=.013f)
@@ -623,7 +630,7 @@ namespace EnigmaMod.UI
             var card=Mat(shader,new Color(.46f,.29f,.14f));
             Block(root,"Card stock",Vector3.zero,new Vector3(width,height,.001f),card);
             var face=Ink(owned,root,"Printed tab",-width*.5f+.0004f,height*.5f-.0004f,-.0007f,
-                width-.0008f,height-.0008f,card,caption);
+                width-.0008f,height-.0008f,card,caption,TabLetter);
             tabInk[index]=face.stock;
             var box=tabs[index]=root.gameObject.AddComponent<BoxCollider>();
             box.isTrigger=true;
@@ -632,16 +639,16 @@ namespace EnigmaMod.UI
 
         private void BindTabs(Shader shader)
         {
-            Tab(shader,0,Localization.Tr("Ключи","Schlüssel","Keys"),.033f);
-            Tab(shader,1,Localization.Tr("Пары","Paare","Pairs"),.025f);
-            Tab(shader,2,Localization.Tr("Группы","Gruppen","Groups"),.032f);
-            if(HasManual)Tab(shader,3,Localization.Tr("Пособие","Handbuch","Manual"),.036f);
-            if(HasRegulations)Tab(shader,4,Localization.Tr("Правила","Regeln","Rules"),.035f);
-            Tab(shader,5,"X",.013f);
+            Tab(shader,0,Localization.Tr("Ключи","Schlüssel","Keys"));
+            Tab(shader,1,Localization.Tr("Пары","Paare","Pairs"));
+            Tab(shader,2,Localization.Tr("Группы","Gruppen","Groups"));
+            if(HasManual)Tab(shader,3,Localization.Tr("Пособие","Handbuch","Manual"));
+            if(HasRegulations)Tab(shader,4,Localization.Tr("Правила","Regeln","Rules"));
+            Tab(shader,5,"X");
             Tab(shader,6,Localization.Tr("← Назад","← Zurück","← Back"),.046f);
             Tab(shader,7,Localization.Tr("Далее →","Weiter →","Next →"),.046f);
-            Tab(shader,8,Localization.Tr("На стол I","Tisch I","Desk I"),.042f);
-            Tab(shader,9,Localization.Tr("На стол II","Tisch II","Desk II"),.044f);
+            Tab(shader,8,Localization.Tr("На стол I","Tisch I","Desk I"),.043f);
+            Tab(shader,9,Localization.Tr("На стол II","Tisch II","Desk II"),.0465f);
             // Envelope sheets: networks stick out on the left, months on the right.
             const float edge=.0822f;
             for(int i=NetTabs;i<MonthTabs;i++)
@@ -690,7 +697,7 @@ namespace EnigmaMod.UI
             tabs[6].transform.localPosition=new Vector3(.023f-end,bottom-.0055f,.001f);
             tabs[7].transform.localPosition=new Vector3(end-.023f,bottom-.0055f,.001f);
             if(tabs[8]!=null){tabs[8].gameObject.SetActive(true);tabs[8].transform.localPosition=new Vector3(-.026f,bottom-.0055f,.001f);}
-            if(tabs[9]!=null){tabs[9].gameObject.SetActive(true);tabs[9].transform.localPosition=new Vector3(.027f,bottom-.0055f,.001f);}
+            if(tabs[9]!=null){tabs[9].gameObject.SetActive(true);tabs[9].transform.localPosition=new Vector3(.0262f,bottom-.0055f,.001f);}
             hoveredControl=-1;
             RefreshTabVisuals();
         }

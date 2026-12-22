@@ -360,15 +360,18 @@ namespace EnigmaMod.UI
             lampFace.SetColor("_EmissionColor",new Color(2.1f,1.85f,1.37f));
         }
 
-        private void Stamp(Color32[] pixels,string text,int startX,int fromTop,int size,int advance)
+        private void Stamp(Color32[] pixels,string text,int startX,int middle,int advance)
         {
+            var type=DeskPrint.GlyphAtlas();
+            int height=advance*DeskPrint.CellH/DeskPrint.CellW,fromTop=middle-height*23/48;
             for(int i=0;i<text.Length;i++)
             {
                 int left=startX+i*advance;
-                if(left+size>=AtlasWidth)break;
-                for(int y=0;y<size;y++)for(int x=0;x<size;x++)
+                if(left+advance>=AtlasWidth)break;
+                int glyph=DeskPrint.GlyphIndex(text[i]);
+                for(int y=0;y<height;y++)for(int x=0;x<advance;x++)
                 {
-                    byte a=Mask(text[i],x*64/size,y*64/size);
+                    byte a=type[(glyph*DeskPrint.CellH+y*DeskPrint.CellH/height)*DeskPrint.CellW+x*DeskPrint.CellW/advance];
                     if(a==0)continue;
                     int p=(CardHeight-1-fromTop-y)*AtlasWidth+left+x;
                     var c=pixels[p];
@@ -390,9 +393,8 @@ namespace EnigmaMod.UI
             var pixels=(Color32[])stock.Clone();
             int maxLen = Math.Max(1, Math.Max(desired.Length, current.Length));
             int advance = Mathf.Min(25, 360 / maxLen);
-            int glyphSize = Mathf.Min(42, Mathf.Max(22, advance + 8));
-            Stamp(pixels, desired, 116, 100, glyphSize, advance);
-            Stamp(pixels, current, 116, 172, glyphSize, advance);
+            Stamp(pixels, desired, 122, 111, advance);
+            Stamp(pixels, current, 122, 187, advance);
             card.SetPixels32(pixels);card.Apply();
         }
 
