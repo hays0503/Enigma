@@ -15,7 +15,7 @@ namespace EnigmaMod.UI
         // by this code. The handwritten copy is never entered into the decryption registry.
         private byte[] pendingDraft, toSave;
         private Dictionary<string, DateTime> slotsBeforeSave;
-        private const int DraftVersion = 4;
+        private const int DraftVersion = 5;
         private const int MaxDraftBytes = 4 * 1024 * 1024;
 
         private void CaptureDraft()
@@ -27,10 +27,11 @@ namespace EnigmaMod.UI
                 if (pendingDraft != null) toSave = pendingDraft;
                 else
                 {
-                    if (deskMessage == null || deskMessage.Filed || reception == null || key == null ||
-                        machine == null || setupDay != deskMessage.KeyDay ||
-                        (!deskMessage.Training && !reception.Started && !trafficPinned && !keySheet.Confirmed && !spindleHandled)) return;
-                    toSave = WriteDraft();
+                    if (key == null || machine == null) return;
+                    // With no radiogram begun the machine still stands as the player has set it.
+                    bool begun = deskMessage != null && !deskMessage.Filed && reception != null && setupDay == deskMessage.KeyDay &&
+                        (deskMessage.Training || reception.Started || trafficPinned || keySheet.Confirmed || spindleHandled);
+                    toSave = begun ? WriteDraft() : WriteIdleDesk();
                 }
                 // Saved(bool) has no slot name. A different file may have the newest timestamp.
                 var slots = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
@@ -57,17 +58,74 @@ namespace EnigmaMod.UI
                 writer.Write(deskMessage.IndicatorLamps);
                 writer.Write(deskMessage.Transcript);
                 writer.Write(deskWork.PlainLine);
-                writer.Write(Positions);
-                writer.Write(key.Reflector);
-                writer.Write(key.RingSettings);
-                writer.Write(Plugboard);
-                foreach (var rotor in machine.installedRotorTypes) writer.Write((byte)rotor);
-                foreach (int ring in spareRings) writer.Write((byte)ring);
+                CurrentSetup().Write(writer);
                 writer.Write((byte)deskMessage.Net);
                 writer.Write((byte)keySheet.Net);
                 writer.Write(deskMessage.Notes.Bits);
                 return stream.ToArray();
             }
+        }
+
+        // The empty name stands where a draft names its radiogram.
+        private byte[] WriteIdleDesk()
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write("");
+                writer.Write(keySheet.Date.Ticks);
+                writer.Write(keySheet.Confirmed);
+                writer.Write(spindleHandled);
+                writer.Write((byte)keySheet.Net);
+                CurrentSetup().Write(writer);
+                return stream.ToArray();
+            }
+        }
+
+        private bool ReadIdleDesk(BinaryReader reader)
+        {
+            var sheetDay = new DateTime(reader.ReadInt64());
+            bool confirmed = reader.ReadBoolean(), spindle = reader.ReadBoolean();
+            var net = (Network)reader.ReadByte();
+            if (sheetDay.TimeOfDay != TimeSpan.Zero || !Enum.IsDefined(typeof(Network), net)) return false;
+            var setup = MachineSetup.Read(reader, machine.rotors.Length, spareRings.Length);
+            if (setup == null || reader.BaseStream.Position != reader.BaseStream.Length || !ApplySetup(setup)) return false;
+            keySheet.Date = sheetDay;
+            keySheet.Net = net;
+            keySheet.Confirmed = confirmed;
+            keySheet.ShowCover();
+            spindleHandled = spindle;
+            return true;
+        }
+
+        private MachineSetup CurrentSetup() => new MachineSetup
+        {
+            Windows = Positions, Reflector = key.Reflector, Rings = key.RingSettings, Plugs = Plugboard,
+            Wheels = Array.ConvertAll(machine.installedRotorTypes, rotor => (byte)rotor),
+            SpareRings = Array.ConvertAll(spareRings, ring => (byte)ring)
+        };
+
+        private bool ApplySetup(MachineSetup setup)
+        {
+            if (!patch.TrySetPatchPairs(setup.Plugs)) return false;
+            int count = setup.Wheels.Length;
+            for (int i=0; i<count; i++)
+            {
+                var wheel = (NavalRotorType)setup.Wheels[i];
+                int current = Array.IndexOf(machine.installedRotorTypes, wheel);
+                if (current == i) continue;
+                if (current < 0 ? !InstallRotor(i, wheel) : !machine.TrySwapInstalledRotors(current,i))
+                    return false;
+            }
+            if (machine.IsFourRotor && !InstallReflector(setup.Reflector == "B" ?
+                NavalReflectorType.UKW_B_Dunn : NavalReflectorType.UKW_C_Dunn)) return false;
+            for (int i=0; i<count; i++) machine.ringSettings[i] = setup.Rings[count-1-i] - 'A';
+            for (int i=0; i<spareRings.Length; i++) spareRings[i] = setup.SpareRings[i];
+            key.Reflector = setup.Reflector;
+            cipher.SetPositions(setup.Windows);
+            ReadMachineSettings();
+            UpdateSpares();
+            return true;
         }
 
         private void SaveDraft(bool succeeded)
@@ -197,6 +255,13 @@ namespace EnigmaMod.UI
                 using (var reader = new BinaryReader(new MemoryStream(pendingDraft, false)))
                 {
                     string id = reader.ReadString();
+                    if (id.Length == 0)
+                    {
+                        pendingDraft = null;
+                        if (!ReadIdleDesk(reader)) throw new InvalidDataException("Incomplete or invalid machine setting.");
+                        Debug.Log("[EnigmaMod] Machine setting restored");
+                        return;
+                    }
                     DateTime when = new DateTime(reader.ReadInt64());
                     var saved=DecryptionRegistry.GetState(id);
                     if (when.Date > scheduledDate || (saved!=null && !saved.AwaitingOperator))
@@ -247,63 +312,36 @@ namespace EnigmaMod.UI
             if (selectedDay.TimeOfDay!=TimeSpan.Zero) return false;
             bool active = reader.ReadBoolean(), failed = reader.ReadBoolean();
             string header = reader.ReadString(), lamps = reader.ReadString(), ink = reader.ReadString();
-            string windows = reader.ReadString(), reflector = reader.ReadString(), rings = reader.ReadString();
-            string board = reader.ReadString();
             int count = machine.rotors.Length;
-            if (count != job.Key.RotorCount || rings.Length != count || windows.Length != count ||
-                (reflector != "B" && reflector != "C") || board.Length > 29 ||
+            var setup = MachineSetup.Read(reader, count, spareRings.Length);
+            if (setup == null || count != job.Key.RotorCount ||
                 ink.Length > job.Ciphertext.Length || (!notes.Done && ink.Length > 0)) return false;
-            foreach (char c in windows + rings + ink) if (c < 'A' || c > 'Z') return false;
+            foreach (char c in ink) if (c < 'A' || c > 'Z') return false;
             if (active)
             {
                 if (!spindle || !notes.Done || !job.RestoreLamps(header, lamps, failed)) return false;
             }
             else if (failed || header.Length + lamps.Length != 0) return false;
 
-            var wheels = new NavalRotorType[count];
-            for (int i=0; i<count; i++)
-            {
-                byte value = reader.ReadByte();
-                if (value > 9 || (i == 3) != (value >= 8)) return false;
-                wheels[i] = (NavalRotorType)value;
-                if (Array.IndexOf(wheels, wheels[i], 0, i) >= 0) return false;
-            }
-            byte[] sparesSaved = reader.ReadBytes(spareRings.Length);
             if ((Network)reader.ReadByte()!=job.Net) return false;
             Network selectedNet=(Network)reader.ReadByte();
             if (!Enum.IsDefined(typeof(Network),selectedNet)) return false;
             job.Notes.Restore((byte)(job.Notes.Bits | reader.ReadByte()));
-            if (sparesSaved.Length != spareRings.Length || reader.BaseStream.Position != reader.BaseStream.Length)
-                return false;
-            foreach (byte ring in sparesSaved) if (ring >= 26) return false;
+            if (reader.BaseStream.Position != reader.BaseStream.Length) return false;
 
+            string Wheel(int slot) => ((NavalRotorType)setup.Wheels[slot]).ToString();
             // Only put back settings explicitly recorded from the player's machine.
             if (active && !job.Completed)
             {
                 var restored = new EnigmaKey
                 {
-                    ThinRotor = count == 4 ? wheels[3].ToString() : null,
-                    Rotors = new[] { wheels[2].ToString(), wheels[1].ToString(), wheels[0].ToString() },
-                    RingSettings = rings, Plugboard = board, Reflector = reflector, ThinReflector = reflector
+                    ThinRotor = count == 4 ? Wheel(3) : null,
+                    Rotors = new[] { Wheel(2), Wheel(1), Wheel(0) },
+                    RingSettings = setup.Rings, Plugboard = setup.Plugs, Reflector = setup.Reflector, ThinReflector = setup.Reflector
                 };
                 if (confirmed && selectedDay==job.KeyDay && selectedNet==job.Net && !SameAssembly(restored,job.Key)) return false;
             }
-            if (!patch.TrySetPatchPairs(board)) return false;
-            for (int i=0; i<count; i++)
-            {
-                int current = Array.IndexOf(machine.installedRotorTypes, wheels[i]);
-                if (current == i) continue;
-                if (current < 0 ? !InstallRotor(i, wheels[i]) : !machine.TrySwapInstalledRotors(current,i))
-                    return false;
-            }
-            if (machine.IsFourRotor && !InstallReflector(reflector == "B" ?
-                NavalReflectorType.UKW_B_Dunn : NavalReflectorType.UKW_C_Dunn)) return false;
-            for (int i=0; i<count; i++) machine.ringSettings[i] = rings[count-1-i] - 'A';
-            for (int i=0; i<spareRings.Length; i++) spareRings[i] = sparesSaved[i];
-            key.Reflector = reflector;
-            cipher.SetPositions(windows);
-            ReadMachineSettings();
-            UpdateSpares();
+            if (!ApplySetup(setup)) return false;
             deskWork.Restore(job, notes.WrittenLetters(), notes.Done, ink, active);
             reception = notes;
             keySheet.Date = selectedDay;

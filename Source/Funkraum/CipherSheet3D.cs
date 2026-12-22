@@ -18,7 +18,8 @@ namespace EnigmaMod.UI
         private static readonly string ExtendedChars = "ÄÖÜäöüß"
             + "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
             + "абвгдежзийклмнопрстуфхцчшщъыьэюя"
-            + "Ёё№—–·";
+            + "Ёё№—–·"
+            + "°…«»„“”‚‘’•éíçðâØ³ėń";
         private Vector3 rest;
         private Quaternion restRot;
         private Texture2D pageTexture;
@@ -192,7 +193,7 @@ namespace EnigmaMod.UI
 
         private int MapGlyph(char letter)
         {
-            if (letter == '\r' || letter == '\n' || letter == '\t') return 0;
+            if (char.IsWhiteSpace(letter)) return 0; // no-break spaces too
             if (letter >= ' ' && letter <= '~') return letter - ' ';
             if (glyphRows == 12)
             {

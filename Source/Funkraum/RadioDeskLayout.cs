@@ -18,6 +18,8 @@ namespace EnigmaMod.UI
         private readonly string deskPath;
         private readonly bool deskUnderParent;
         private readonly Vector3 stoolAnchor;
+        /// <summary>Height in the desk mesh above which its separate pieces are the boat's things on the top.</summary>
+        private readonly float clutterAbove;
         internal readonly Vector3 PortfolioRest;
         internal readonly Vector3 Slot1Rest, Slot2Rest;
         internal readonly Vector3 BoxOffset;
@@ -35,7 +37,7 @@ namespace EnigmaMod.UI
         private RadioDeskLayout(string deskPath, bool deskUnderParent, Vector3 stoolAnchor,
             Vector3 caseParked, float parkedYaw, Vector3 caseWork, float workYaw, float surfaceY,
             Vector2 sheet, float sheetYaw, Vector2 slip, Vector2 rack, Vector2 slot1, Vector2 slot2,
-            Vector3 boxOffset, float boxYaw, Color paperTint)
+            Vector3 boxOffset, float boxYaw, Color paperTint, float clutterAbove = float.PositiveInfinity)
         {
             this.deskPath = deskPath;
             this.deskUnderParent = deskUnderParent;
@@ -47,6 +49,7 @@ namespace EnigmaMod.UI
             BoxOffset = boxOffset;
             BoxYaw = boxYaw;
             PaperTint = paperTint;
+            this.clutterAbove = clutterAbove;
             // Desk accessories use the working case frame, +X to port (left) and +Z toward the stool.
             Vector3 top = new Vector3(caseWork.x, surfaceY, caseWork.z);
             SheetRest = top + CaseWorkRotation * new Vector3(sheet.x, 0f, sheet.y);
@@ -77,12 +80,13 @@ namespace EnigmaMod.UI
 
         // Type II has no radio room: the desk is the listening room's.
         // Measured 2026-12-21: flat depth Z=[-26..+16] cm; hydrophone starts at Z>+16.
+        // The boat's own briefcase and two books lay where the rotor box belongs: see DeskClutter.
         private static readonly RadioDeskLayout TypeIi = new RadioDeskLayout(
             "Listening Room", false, new Vector3(-1.321f, -2.0504f, -.922f),
             new Vector3(-1.703f, -1.439f, -.922f), 88f, new Vector3(-1.687f, -1.439f, -.922f), 90f,
-            -1.4418f, new Vector2(.242f, -.142f), 0f, new Vector2(-.274f, -.205f),
+            -1.4418f, new Vector2(.272f, .035f), 0f, new Vector2(-.274f, -.205f),
             new Vector2(-.457f, -.045f), new Vector2(-.274f, -.075f), new Vector2(-.274f, .083f),
-            new Vector3(.298f, 0f, .068f), 0f, new Color(.74f, .68f, .61f));
+            new Vector3(.300f, 0f, -.172f), 0f, new Color(.74f, .68f, .61f), .31f);
 
         private static bool IsTypeIi(string scene)
         {
@@ -126,6 +130,13 @@ namespace EnigmaMod.UI
                 return false;
             desk = deskNode.GetComponent<MeshRenderer>();
             return desk != null;
+        }
+
+        /// <summary>Takes the boat's own things off the desk, where this layout needs their place.</summary>
+        internal void ClearTop(MeshRenderer desk)
+        {
+            if (!float.IsInfinity(clutterAbove))
+                DeskClutter.Clear(desk.GetComponent<MeshFilter>(), piece => piece.center.y > clutterAbove);
         }
     }
 }

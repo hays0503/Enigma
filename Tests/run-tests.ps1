@@ -58,6 +58,7 @@ $sources = @(
     (Join-Path $root "Source\IndicatorNotes.cs"),
     (Join-Path $root "Source\DeskWorkflow.cs"),
     (Join-Path $root "Source\Funkraum\DeskSetup.cs"),
+    (Join-Path $root "Source\Funkraum\MachineSetup.cs"),
     (Join-Path $root "Source\Funkraum\PairGuide.cs"),
     (Join-Path $root "Source\Funkraum\ManualReception.cs"),
     (Join-Path $root "Source\NavalBook.cs"),

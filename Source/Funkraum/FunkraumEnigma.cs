@@ -1275,6 +1275,7 @@ namespace EnigmaMod.UI
         {
             MeshRenderer deskRenderer;
             if (!ResolveDeskLayout(radio, out deskRenderer)) return false;
+            RadioDeskLayout.For(radio).ClearTop(deskRenderer);
             dwsShader = deskRenderer.sharedMaterial != null ? deskRenderer.sharedMaterial.shader : null;
             if (dwsShader == null || dwsShader.name != "Standard (DWS)")
                 dwsShader = Shader.Find("Standard (DWS)");

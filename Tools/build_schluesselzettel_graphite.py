@@ -8,12 +8,14 @@ from PIL import Image, ImageDraw, ImageFont
 # Slots 95..101: German umlauts & eszett (ÄÖÜäöüß)
 # Slots 102..167: Cyrillic (А..Я, а..я, Ё, ё)
 # Slots 168..171: Punctuation (№, —, –, ·)
+# Slots 172..191: the other signs of the game's English, German and Russian text
 CHARS = (
     "".join(chr(i) for i in range(32, 127))
     + "ÄÖÜäöüß"
     + "".join(chr(c) for c in range(0x0410, 0x0450))
     + "Ёё"
     + "№—–·"
+    + "°…«»„“”‚‘’•éíçðâØ³ėń"
 )
 
 parser = argparse.ArgumentParser()

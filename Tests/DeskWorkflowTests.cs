@@ -36,6 +36,7 @@ internal static class DeskWorkflowTests
 
     public static void Run()
     {
+        MachineSetting();
         SetupChecks();
         PairHints();
         Queue();
@@ -713,5 +714,29 @@ internal static class DeskWorkflowTests
 
         TestHarness.Check("desk-registry: marked decrypted", DecryptionRegistry.IsDecrypted("DESK-1"));
         TestHarness.Eq("desk-registry: plaintext stored", DecryptionRegistry.GetPlaintext("DESK-1"), Plain);
+    }
+
+    // The machine stays set over a save, also when no radiogram is on the desk.
+    private static void MachineSetting()
+    {
+        Func<string, string, byte[], byte[], MachineSetup> copy = (rings, reflector, wheels, spares) =>
+        {
+            var stream = new System.IO.MemoryStream();
+            var writer = new System.IO.BinaryWriter(stream);
+            new MachineSetup { Windows = "YWDA", Rings = rings, Reflector = reflector,
+                Plugs = "MP ZF SI RU DY NQ XT AL GC EV", Wheels = wheels, SpareRings = spares }.Write(writer);
+            writer.Flush();
+            stream.Position = 0;
+            return MachineSetup.Read(new System.IO.BinaryReader(stream), 4, 10);
+        };
+        byte[] set = { 1, 5, 4, 8 }, box = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 25 };
+        var kept = copy("AJYQ", "B", set, box);
+        TestHarness.Check("machine setting: kept whole", kept != null && kept.Windows == "YWDA" && kept.Rings == "AJYQ" &&
+            kept.Reflector == "B" && kept.Plugs == "MP ZF SI RU DY NQ XT AL GC EV" && kept.Wheels[3] == 8 && kept.SpareRings[9] == 25);
+        TestHarness.Check("machine setting: three rings do not fit an M4", copy("AJY", "B", set, box) == null);
+        TestHarness.Check("machine setting: unknown reflector", copy("AJYQ", "D", set, box) == null);
+        TestHarness.Check("machine setting: a wheel cannot be in two slots", copy("AJYQ", "B", new byte[] { 1, 5, 1, 8 }, box) == null);
+        TestHarness.Check("machine setting: only the left slot takes a thin wheel", copy("AJYQ", "B", new byte[] { 8, 5, 4, 1 }, box) == null);
+        TestHarness.Check("machine setting: cut off record", copy("AJYQ", "B", set, new byte[] { 0, 1 }) == null);
     }
 }
