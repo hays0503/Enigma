@@ -47,6 +47,9 @@ namespace EnigmaMod.UI
         private string lastPrint;
         private EnigmaKey lastPublished;
         private string installed;
+        private GameObject m3UkwPlaque;
+        private Texture2D m3UkwTexB, m3UkwTexC;
+        private string lastM3Ukw;
         private const int AtlasWidth=512, AtlasHeight=320, Tile=64, CardHeight=256;
 
         internal static EnigmaDeskMarkings Attach(EnigmaM4Controller machine,Shader interiorShader,Vector3 keySlip,Quaternion heading,Texture glyphMask)
@@ -595,9 +598,130 @@ namespace EnigmaMod.UI
             }
         }
 
-        internal void Step(bool lidOpen,EnigmaKey requested,string order)
+        private Texture2D BuildM3ReflectorTexture(string label)
+        {
+            const int tw = 160, th = 56;
+            var pixels = new Color32[tw * th];
+            for (int y = 0; y < th; y++)
+            {
+                for (int x = 0; x < tw; x++)
+                {
+                    bool edge = x < 3 || x >= tw - 3 || y < 3 || y >= th - 3;
+                    int shade = edge ? -42 : ((y * 10 / th) - 5);
+                    byte r = (byte)Mathf.Clamp(168 + shade, 0, 255);
+                    byte g = (byte)Mathf.Clamp(136 + shade, 0, 255);
+                    byte b = (byte)Mathf.Clamp(78 + shade, 0, 255);
+                    pixels[(th - 1 - y) * tw + x] = new Color32(r, g, b, 255);
+                }
+            }
+            var type = DeskPrint.GlyphAtlas();
+            EnsureGlyphMetrics(type);
+            float scale = 0.88f;
+            float textW = MeasureProportional(type, label) * scale;
+            float startX = (tw - textW) * 0.5f;
+            float midY = th * 0.5f;
+            float capH = Mathf.Max(1f, capBotY - capTopY + 1);
+            float topDst = midY - capH * scale * 0.5f;
+            float cursor = startX;
+            for (int i = 0; i < label.Length; i++)
+            {
+                char ch = label[i];
+                if (ch == ' ') { cursor += 13.5f * scale; continue; }
+                int g = DeskPrint.GlyphIndex(ch);
+                if (g >= glyphMaxX.Length || glyphMaxX[g] < glyphMinX[g]) continue;
+                int minX = glyphMinX[g], maxX = glyphMaxX[g];
+                int gw = maxX - minX + 1;
+                int dw = Mathf.Max(1, Mathf.CeilToInt(gw * scale));
+                int dh = Mathf.Max(1, Mathf.CeilToInt(DeskPrint.CellH * scale));
+                int left = Mathf.RoundToInt(cursor);
+                for (int y = 0; y < dh; y++)
+                {
+                    float sy = capTopY - 4f + y / scale;
+                    if (sy < 0f || sy >= DeskPrint.CellH - 1f) continue;
+                    int dstY = Mathf.RoundToInt(topDst - 4f * scale + y);
+                    if (dstY < 3 || dstY >= th - 3) continue;
+                    for (int x = 0; x < dw; x++)
+                    {
+                        int dstX = left + x;
+                        if (dstX < 3 || dstX >= tw - 3) continue;
+                        float sx = minX + x / scale;
+                        if (sx < 0f || sx >= DeskPrint.CellW - 1f) continue;
+                        byte a = (byte)Mathf.RoundToInt(Mathf.Clamp01(SampleGlyph(type, g, sx, sy) / 255f) * 255f);
+                        if (a == 0) continue;
+                        int p = (th - 1 - dstY) * tw + dstX;
+                        var c = pixels[p];
+                        pixels[p] = new Color32(Blend(c.r, 22, a), Blend(c.g, 18, a), Blend(c.b, 12, a), 255);
+                    }
+                }
+                cursor += gw * scale;
+                if (i < label.Length - 1 && label[i + 1] != ' ') cursor += 3.2f * scale;
+            }
+            var tex = Own(new Texture2D(tw, th, TextureFormat.RGBA32, true, false));
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.anisoLevel = 8;
+            tex.SetPixels32(pixels);
+            tex.Apply(true, false);
+            return tex;
+        }
+
+        private void UpdateM3ReflectorPlaque(string reflector, bool visible)
+        {
+            if (machine == null || machine.IsFourRotor || machine.ukwReflectorMesh == null) return;
+            string norm = reflector == "C" ? "C" : "B";
+            if (m3UkwPlaque == null)
+            {
+                m3UkwTexB = BuildM3ReflectorTexture("UKW B");
+                m3UkwTexC = BuildM3ReflectorTexture("UKW C");
+                var mat = Own(new Material(lampFace));
+                mat.SetTexture("_MainTex", norm == "C" ? m3UkwTexC : m3UkwTexB);
+                mat.SetTexture(EmissionMapId, norm == "C" ? m3UkwTexC : m3UkwTexB);
+                mat.SetColor(EmissionColorId, new Color(.14f, .12f, .08f));
+                mat.SetFloat("_Glossiness", .38f);
+                m3UkwPlaque = Surface("M3_UKW_Plaque", transform, mat, .024f, .0084f, false);
+                var meshFilter = machine.ukwReflectorMesh.GetComponentInChildren<MeshFilter>();
+                if (meshFilter != null && meshFilter.sharedMesh != null)
+                {
+                    Bounds b = meshFilter.sharedMesh.bounds;
+                    Vector3 center = transform.InverseTransformPoint(meshFilter.transform.TransformPoint(b.center));
+                    float top = float.MinValue;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        var corner = new Vector3(
+                            (i & 1) == 0 ? b.min.x : b.max.x,
+                            (i & 2) == 0 ? b.min.y : b.max.y,
+                            (i & 4) == 0 ? b.min.z : b.max.z);
+                        top = Mathf.Max(top, transform.InverseTransformPoint(meshFilter.transform.TransformPoint(corner)).y);
+                    }
+                    m3UkwPlaque.transform.localPosition = new Vector3(center.x, top + .0009f, center.z);
+                }
+                else
+                {
+                    Vector3 fallback = transform.InverseTransformPoint(machine.ukwReflectorMesh.position);
+                    m3UkwPlaque.transform.localPosition = fallback + new Vector3(0f, .052f, 0f);
+                }
+                m3UkwPlaque.transform.localRotation = Quaternion.Euler(90f, 180f, 0f);
+                m3UkwPlaque.transform.SetParent(machine.ukwReflectorMesh, true);
+                lastM3Ukw = norm;
+                if (m3UkwPlaque.activeSelf != visible) m3UkwPlaque.SetActive(visible);
+                return;
+            }
+            if (m3UkwPlaque.activeSelf != visible) m3UkwPlaque.SetActive(visible);
+            if (lastM3Ukw == norm) return;
+            var r = m3UkwPlaque.GetComponent<MeshRenderer>();
+            if (r != null && r.sharedMaterial != null)
+            {
+                Texture2D next = norm == "C" ? m3UkwTexC : m3UkwTexB;
+                r.sharedMaterial.SetTexture("_MainTex", next);
+                r.sharedMaterial.SetTexture(EmissionMapId, next);
+            }
+            lastM3Ukw = norm;
+        }
+
+        internal void Step(bool lidOpen,EnigmaKey requested,string order,string m3Reflector=null)
         {
             if(!lidOpen&&activeLamp!='\0')SetLit('\0');
+            if(machine!=null&&!machine.IsFourRotor&&!string.IsNullOrEmpty(m3Reflector))
+                UpdateM3ReflectorPlaque(m3Reflector,lidOpen&&!machine.CoverClosed);
             if(requested==null||card==null||ReferenceEquals(lastPublished,requested)&&installed==order)return;
             lastPublished=requested;
             installed=order;

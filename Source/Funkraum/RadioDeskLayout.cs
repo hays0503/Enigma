@@ -33,11 +33,13 @@ namespace EnigmaMod.UI
         internal static Color OnDesk(Color tint) => new Color(Mathf.Min(tint.r, 1f), Mathf.Min(tint.g, 1f), Mathf.Min(tint.b, 1f), tint.a);
         internal readonly Vector3 CaseParked, CaseWork, SheetRest, KeySlip;
         internal readonly Quaternion CaseParkedRotation, CaseWorkRotation;
+        internal readonly bool BayFillLight;
 
         private RadioDeskLayout(string deskPath, bool deskUnderParent, Vector3 stoolAnchor,
             Vector3 caseParked, float parkedYaw, Vector3 caseWork, float workYaw, float surfaceY,
             Vector2 sheet, float sheetYaw, Vector2 slip, Vector2 rack, Vector2 slot1, Vector2 slot2,
-            Vector3 boxOffset, float boxYaw, Color paperTint, float clutterAbove = float.PositiveInfinity)
+            Vector3 boxOffset, float boxYaw, Color paperTint, float clutterAbove = float.PositiveInfinity,
+            bool bayFillLight = false)
         {
             this.deskPath = deskPath;
             this.deskUnderParent = deskUnderParent;
@@ -50,6 +52,7 @@ namespace EnigmaMod.UI
             BoxYaw = boxYaw;
             PaperTint = paperTint;
             this.clutterAbove = clutterAbove;
+            BayFillLight = bayFillLight;
             // Desk accessories use the working case frame, +X to port (left) and +Z toward the stool.
             Vector3 top = new Vector3(caseWork.x, surfaceY, caseWork.z);
             SheetRest = top + CaseWorkRotation * new Vector3(sheet.x, 0f, sheet.y);
@@ -76,7 +79,8 @@ namespace EnigmaMod.UI
             new Vector3(1.848f, .675f, 7.276f), -86f, new Vector3(1.836f, .675f, 7.276f), -90f,
             .6728f, new Vector2(.265f, .074f), 0f, new Vector2(-.274f, -.175f),
             new Vector2(-.457f, .002f), new Vector2(-.274f, -.072f), new Vector2(-.274f, .084f),
-            new Vector3(.300f, 0f, -.138f), 0f, new Color(1.5f, 1.55f, 1.65f));
+            new Vector3(.300f, 0f, -.138f), 0f, new Color(1.5f, 1.55f, 1.65f),
+            bayFillLight: true);
 
         // Type II has no radio room: the desk is the listening room's.
         // Measured 2026-12-21: flat depth Z=[-26..+16] cm; hydrophone starts at Z>+16.

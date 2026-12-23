@@ -69,6 +69,7 @@ namespace EnigmaMod.UI
         private char pressedKey;
         private float releaseAt, lampOffAt;
         private EnigmaDeskMarkings markings;
+        private Light bayFillLight;
         private readonly RadioNavigationBridge radioNav = new RadioNavigationBridge();
         private bool spindleHandled;
         private DateTime setupDay;
@@ -134,7 +135,9 @@ namespace EnigmaMod.UI
             }
             UpdateGuide();
             if(markings!=null&&machine!=null)
-                markings.Step(machine.LidAccessible,deskMessage!=null&&!deskMessage.Filed?deskMessage.Key:printedKey,RotorOrder);
+                markings.Step(machine.LidAccessible,deskMessage!=null&&!deskMessage.Filed?deskMessage.Key:printedKey,RotorOrder,key!=null?key.Reflector:null);
+            if(bayFillLight!=null&&machine!=null)
+                bayFillLight.enabled=machine.LidAccessible&&!machine.CoverClosed;
             if(camera==null || cipherSheet==null){notebook=false;return;}
             if(notebook)
             {
@@ -347,7 +350,8 @@ namespace EnigmaMod.UI
             global::EnigmaMod.Patches.NativeRadioArrivalPatch.Bind(ship);
             if (ship == null || ship.Interior == null)
             {
-                if (machine != null) Destroy(machine.gameObject);
+                bayFillLight = null;
+            if (machine != null) Destroy(machine.gameObject);
                 machine = null;
                 if(cipherSheet!=null)Destroy(cipherSheet.gameObject);
                 DestroyPortfolio(); cipherSheet=null; radioNav.Forget(); announcedRadioId=null; notebook=false;
@@ -391,7 +395,8 @@ namespace EnigmaMod.UI
                     ResetManualDesk();
                     deskWork.Clear();
                 }
-                if (machine != null) Destroy(machine.gameObject);
+                bayFillLight = null;
+            if (machine != null) Destroy(machine.gameObject);
                 machine = null;
                 if(cipherSheet!=null)Destroy(cipherSheet.gameObject);
                 DestroyPortfolio(); cipherSheet=null;radioNav.Forget();announcedRadioId=null;notebook=false;
@@ -440,7 +445,8 @@ namespace EnigmaMod.UI
             }
             catch (Exception e)
             {
-                if (machine != null) Destroy(machine.gameObject);
+                bayFillLight = null;
+            if (machine != null) Destroy(machine.gameObject);
                 machine = null;
                 installationFailed = true;
                 Debug.LogError("[EnigmaMod] Funkraum installation failed: " + e);
@@ -475,8 +481,9 @@ namespace EnigmaMod.UI
         private bool TryInstallOnDesk(Transform radio, bool fourRotor)
         {
             MeshRenderer deskRenderer;
+            var layout = RadioDeskLayout.For(radio);
             if (!ResolveDeskLayout(radio, out deskRenderer)) return false;
-            RadioDeskLayout.For(radio).ClearTop(deskRenderer);
+            layout.ClearTop(deskRenderer);
             dwsShader = deskRenderer.sharedMaterial != null ? deskRenderer.sharedMaterial.shader : null;
             if (dwsShader == null || dwsShader.name != "Standard (DWS)")
                 dwsShader = Shader.Find("Standard (DWS)");
@@ -541,6 +548,20 @@ namespace EnigmaMod.UI
                 ApplyCasePose();
                 markings=EnigmaDeskMarkings.Attach(machine,dwsShader,keySlip,caseWorkRotation,m4GlyphMask);
                 markings.LabelWheelBox(serviceBox,spareSlots,spares);
+                bayFillLight = null;
+                if (layout.BayFillLight)
+                {
+                    var fillGo = new GameObject("Enigma_BayFillLight") { layer = model.layer };
+                    fillGo.transform.SetParent(model.transform, false);
+                    fillGo.transform.localPosition = new Vector3(-0.075f, 0.155f, -0.025f);
+                    bayFillLight = fillGo.AddComponent<Light>();
+                    bayFillLight.type = LightType.Point;
+                    bayFillLight.color = new Color(1f, 0.90f, 0.72f);
+                    bayFillLight.range = 0.32f;
+                    bayFillLight.intensity = 0.48f;
+                    bayFillLight.shadows = LightShadows.None;
+                    bayFillLight.enabled = false;
+                }
                 if (machine.IsFourRotor != fourRotor)
                     throw new InvalidOperationException("Enigma " + type + " model has " + machine.rotors.Length + " rotors");
                 Debug.Log("[EnigmaMod] Funkraum Enigma " + type + " installed on " + radio.gameObject.scene.name
@@ -837,6 +858,7 @@ namespace EnigmaMod.UI
             if (patch != null) patch.CommittedPatchPairsChanged -= ApplyPlugboard;
             if (cipherSheet != null) Destroy(cipherSheet.gameObject);
             DestroyPortfolio();
+            bayFillLight = null;
             if (machine != null) Destroy(machine.gameObject);
             if (bundle != null) bundle.Unload(true);
             foreach (Material material in runtimeMaterials.Values) Destroy(material);
