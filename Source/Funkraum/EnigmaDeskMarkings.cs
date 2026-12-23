@@ -19,6 +19,21 @@ namespace EnigmaMod.UI
         private Texture2D card;
         private Color32[] atlas, stock;
         private Material lampFace;
+        private Material wheelPlate;
+        private Material slotMarkerMat;
+        private readonly Mesh[] wheelTags = new Mesh[7];
+        private readonly Renderer[] wheelTagRenderers = new Renderer[7];
+        private readonly Renderer[] boxMarkers = new Renderer[7];
+        private readonly Renderer[] spindleMarkers = new Renderer[5];
+        private readonly MaterialPropertyBlock tagBlock = new MaterialPropertyBlock();
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color TagBaseEmission = new Color(.18f,.15f,.11f);
+        private static readonly Color SlotIdleEmission = new Color(.95f,.70f,.22f);
+        private static readonly Color SlotHoverEmission = new Color(1.55f,1.25f,.45f);
+        private static readonly Color TagCompatEmission = new Color(.70f,.52f,.18f);
+        private static readonly Color TagHoverEmission = new Color(1.20f,.92f,.30f);
+        private int[] glyphMinX, glyphMaxX;
+        private int capTopY, capBotY;
         private GameObject litWindow;
         private Texture m4GlyphMask;
         private readonly Dictionary<char,LitGlyphPatch> glyphPatches=new Dictionary<char,LitGlyphPatch>();
@@ -83,6 +98,40 @@ namespace EnigmaMod.UI
             var slip=Surface("Walzenzettel",stationaryProps,paper,.119f,.0595f,false);
             slip.transform.position=transform.parent.TransformPoint(keySlip + Vector3.up * .0018f);
             slip.transform.rotation=transform.parent.rotation*heading*Quaternion.Euler(90f,180f,0f);
+        }
+
+        // All compartments share the same printed plate atlas. Only UVs change on a swap.
+        internal void LabelWheelBox(Transform box, Transform[] slots, GameObject[] wheels)
+        {
+            if (wheelPlate == null)
+            {
+                var labels = Read("walzenkasten-labels.png");
+                wheelPlate = Own(new Material(lampFace));
+                wheelPlate.SetTexture("_MainTex",labels);
+                wheelPlate.SetTexture(EmissionMapId,labels);
+                wheelPlate.SetColor("_EmissionColor",new Color(.18f,.15f,.11f));
+            }
+            for (int i=0; i<wheels.Length; i++)
+            {
+                if (wheels[i] == null) continue;
+                if (wheelTags[i] == null)
+                {
+                    float x = box.InverseTransformPoint(slots[i].position).x;
+                    var tag = Surface("Walzenschild "+(i+1),box,wheelPlate,.025f,.008f,false);
+                    tag.transform.localPosition = new Vector3(x,.08025f,.0595f);
+                    tag.transform.localRotation = Quaternion.Euler(90,180,0);
+                    wheelTags[i] = tag.GetComponent<MeshFilter>().sharedMesh;
+                    wheelTagRenderers[i] = tag.GetComponent<MeshRenderer>();
+                }
+                // build_walzenkasten_labels.py lays out four columns from the top left.
+                string part = wheels[i].name;
+                int index = part.StartsWith("UKW_",StringComparison.Ordinal)
+                    ? 10 + (int)(NavalReflectorType)Enum.Parse(typeof(NavalReflectorType),part)
+                    : (int)(NavalRotorType)Enum.Parse(typeof(NavalRotorType),part.Substring("Rotor_".Length));
+                float u = (index%4)*.25f, v = (2-index/4)/3f;
+                wheelTags[i].uv = new[] { new Vector2(u,v), new Vector2(u,v+1f/3f),
+                    new Vector2(u+.25f,v+1f/3f), new Vector2(u+.25f,v) };
+            }
         }
 
         private GameObject Surface(string name,Transform parent,Material mat,float w,float h,bool circle)
@@ -360,23 +409,189 @@ namespace EnigmaMod.UI
             lampFace.SetColor("_EmissionColor",new Color(2.1f,1.85f,1.37f));
         }
 
-        private void Stamp(Color32[] pixels,string text,int startX,int middle,int advance)
+        private void EnsureSlotMarkers(Transform box, Transform[] slots, Vector3[] rotorRest, Vector3 ukwRest)
         {
-            var type=DeskPrint.GlyphAtlas();
-            int height=advance*DeskPrint.CellH/DeskPrint.CellW,fromTop=middle-height*23/48;
-            for(int i=0;i<text.Length;i++)
+            if (slotMarkerMat == null)
             {
-                int left=startX+i*advance;
-                if(left+advance>=AtlasWidth)break;
-                int glyph=DeskPrint.GlyphIndex(text[i]);
-                for(int y=0;y<height;y++)for(int x=0;x<advance;x++)
+                slotMarkerMat = Own(new Material(lampFace));
+                slotMarkerMat.SetColor("_Color", new Color(.95f,.78f,.36f));
+                slotMarkerMat.SetFloat("_Glossiness", .10f);
+                slotMarkerMat.EnableKeyword("_EMISSION");
+            }
+            for (int i = 0; i < boxMarkers.Length && i < slots.Length; i++)
+            {
+                if (boxMarkers[i] != null || slots[i] == null) continue;
+                float x = box.InverseTransformPoint(slots[i].position).x;
+                var bar = Surface("Walzenmarke " + (i + 1), box, slotMarkerMat, .025f, .0016f, false);
+                bar.transform.localPosition = new Vector3(x, .08055f, .0561f);
+                bar.transform.localRotation = Quaternion.Euler(90f, 180f, 0f);
+                bar.SetActive(false);
+                boxMarkers[i] = bar.GetComponent<MeshRenderer>();
+            }
+            for (int i = 0; i < 4 && i < machine.rotors.Length && i < rotorRest.Length; i++)
+            {
+                if (spindleMarkers[i] != null || machine.rotors[i] == null || machine.rotors[i].parent == null) continue;
+                float w = i == 3 ? .012f : .018f;
+                var bar = Surface("Spindelmarke " + (i + 1), machine.rotors[i].parent, slotMarkerMat, w, .0045f, false);
+                bar.transform.localPosition = rotorRest[i] + new Vector3(0f, .022f, .0535f);
+                bar.transform.localRotation = Quaternion.Euler(80f, 180f, 0f);
+                bar.SetActive(false);
+                spindleMarkers[i] = bar.GetComponent<MeshRenderer>();
+            }
+            if (spindleMarkers[4] == null && machine.IsFourRotor && machine.ukwReflectorMesh != null && machine.ukwReflectorMesh.parent != null)
+            {
+                var bar = Surface("Spindelmarke UKW", machine.ukwReflectorMesh.parent, slotMarkerMat, .010f, .0045f, false);
+                bar.transform.localPosition = ukwRest + new Vector3(0f, .022f, .0535f);
+                bar.transform.localRotation = Quaternion.Euler(80f, 180f, 0f);
+                bar.SetActive(false);
+                spindleMarkers[4] = bar.GetComponent<MeshRenderer>();
+            }
+        }
+
+        internal void SetWheelSlotHighlights(Transform box, Transform[] slots, Vector3[] rotorRest, Vector3 ukwRest, int[] boxStates, int[] spindleStates)
+        {
+            if (box == null || slots == null) return;
+            EnsureSlotMarkers(box, slots, rotorRest, ukwRest);
+            for (int i = 0; i < boxMarkers.Length; i++)
+            {
+                int state = i < boxStates.Length ? boxStates[i] : 0;
+                var mr = boxMarkers[i];
+                if (mr != null)
                 {
-                    byte a=type[(glyph*DeskPrint.CellH+y*DeskPrint.CellH/height)*DeskPrint.CellW+x*DeskPrint.CellW/advance];
-                    if(a==0)continue;
-                    int p=(CardHeight-1-fromTop-y)*AtlasWidth+left+x;
-                    var c=pixels[p];
-                    pixels[p]=new Color32(Blend(c.r,39,a),Blend(c.g,31,a),Blend(c.b,20,a),255);
+                    bool active = state > 0;
+                    if (mr.gameObject.activeSelf != active) mr.gameObject.SetActive(active);
+                    if (active)
+                    {
+                        mr.GetPropertyBlock(tagBlock);
+                        tagBlock.SetColor(EmissionColorId, state == 2 ? SlotHoverEmission : SlotIdleEmission);
+                        mr.SetPropertyBlock(tagBlock);
+                    }
                 }
+                var tag = wheelTagRenderers[i];
+                if (tag != null)
+                {
+                    tag.GetPropertyBlock(tagBlock);
+                    tagBlock.SetColor(EmissionColorId, state == 2 ? TagHoverEmission : state == 1 ? TagCompatEmission : TagBaseEmission);
+                    tag.SetPropertyBlock(tagBlock);
+                }
+            }
+            for (int i = 0; i < spindleMarkers.Length; i++)
+            {
+                int state = i < spindleStates.Length ? spindleStates[i] : 0;
+                var mr = spindleMarkers[i];
+                if (mr == null) continue;
+                bool active = state > 0;
+                if (mr.gameObject.activeSelf != active) mr.gameObject.SetActive(active);
+                if (active)
+                {
+                    mr.GetPropertyBlock(tagBlock);
+                    tagBlock.SetColor(EmissionColorId, state == 2 ? SlotHoverEmission : SlotIdleEmission);
+                    mr.SetPropertyBlock(tagBlock);
+                }
+            }
+        }
+
+        private void EnsureGlyphMetrics(byte[] type)
+        {
+            if (glyphMinX != null) return;
+            int count = type.Length / (DeskPrint.CellW * DeskPrint.CellH);
+            glyphMinX = new int[count];
+            glyphMaxX = new int[count];
+            int minYAll = DeskPrint.CellH, maxYAll = 0;
+            for (int g = 0; g < count; g++)
+            {
+                int minX = DeskPrint.CellW, maxX = -1;
+                int offset = g * DeskPrint.CellW * DeskPrint.CellH;
+                for (int y = 0; y < DeskPrint.CellH; y++)
+                    for (int x = 0; x < DeskPrint.CellW; x++)
+                    {
+                        if (type[offset + y * DeskPrint.CellW + x] <= 24) continue;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (g >= 'A' - 32 && g <= 'Z' - 32)
+                        {
+                            if (y < minYAll) minYAll = y;
+                            if (y > maxYAll) maxYAll = y;
+                        }
+                    }
+                glyphMinX[g] = minX;
+                glyphMaxX[g] = maxX;
+            }
+            capTopY = minYAll < maxYAll ? minYAll : 10;
+            capBotY = minYAll < maxYAll ? maxYAll : 35;
+        }
+
+        private float MeasureProportional(byte[] type, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0f;
+            float w = 0f;
+            const float letterGap = 3.2f, spaceGap = 13.5f;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch == ' ') { w += spaceGap; continue; }
+                int g = DeskPrint.GlyphIndex(ch);
+                if (g < glyphMaxX.Length && glyphMaxX[g] >= glyphMinX[g])
+                    w += (glyphMaxX[g] - glyphMinX[g] + 1);
+                if (i < text.Length - 1 && text[i + 1] != ' ') w += letterGap;
+            }
+            return w;
+        }
+
+        private static float SampleGlyph(byte[] type, int g, float sx, float sy)
+        {
+            int x0 = Mathf.FloorToInt(sx), y0 = Mathf.FloorToInt(sy);
+            float fx = sx - x0, fy = sy - y0, sum = 0f;
+            int baseOff = g * DeskPrint.CellW * DeskPrint.CellH;
+            for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++)
+            {
+                int px = x0 + i, py = y0 + j;
+                if (px < 0 || py < 0 || px >= DeskPrint.CellW || py >= DeskPrint.CellH) continue;
+                sum += type[baseOff + py * DeskPrint.CellW + px] * (i == 0 ? 1f - fx : fx) * (j == 0 ? 1f - fy : fy);
+            }
+            return sum;
+        }
+
+        private void StampProportional(Color32[] pixels, byte[] type, string text, float startX, float middle, float scale)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            const float letterGap = 3.2f, spaceGap = 13.5f;
+            float capH = Mathf.Max(1f, capBotY - capTopY + 1);
+            float topDst = middle - capH * scale * .5f;
+            float cursor = startX;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch == ' ') { cursor += spaceGap * scale; continue; }
+                int g = DeskPrint.GlyphIndex(ch);
+                if (g >= glyphMaxX.Length || glyphMaxX[g] < glyphMinX[g]) continue;
+                int minX = glyphMinX[g], maxX = glyphMaxX[g];
+                int gw = maxX - minX + 1;
+                int dw = Mathf.Max(1, Mathf.CeilToInt(gw * scale));
+                int dh = Mathf.Max(1, Mathf.CeilToInt(DeskPrint.CellH * scale));
+                int left = Mathf.RoundToInt(cursor);
+                float srcTop = capTopY;
+                for (int y = 0; y < dh; y++)
+                {
+                    float sy = srcTop - 4f + y / scale;
+                    if (sy < 0f || sy >= DeskPrint.CellH - 1f) continue;
+                    int dstY = Mathf.RoundToInt(topDst - 4f * scale + y);
+                    if (dstY < 0 || dstY >= CardHeight) continue;
+                    for (int x = 0; x < dw; x++)
+                    {
+                        int dstX = left + x;
+                        if (dstX < 0 || dstX >= AtlasWidth - 12) continue;
+                        float sx = minX + x / scale;
+                        if (sx < 0f || sx >= DeskPrint.CellW - 1f) continue;
+                        byte a = (byte)Mathf.RoundToInt(Mathf.Clamp01(SampleGlyph(type, g, sx, sy) / 255f) * 255f);
+                        if (a == 0) continue;
+                        int p = (CardHeight - 1 - dstY) * AtlasWidth + dstX;
+                        var c = pixels[p];
+                        pixels[p] = new Color32(Blend(c.r, 28, a), Blend(c.g, 22, a), Blend(c.b, 14, a), 255);
+                    }
+                }
+                cursor += gw * scale;
+                if (i < text.Length - 1 && text[i + 1] != ' ') cursor += letterGap * scale;
             }
         }
 
@@ -391,10 +606,13 @@ namespace EnigmaMod.UI
             if(lastPrint==desired+"/"+current)return;
             lastPrint=desired+"/"+current;
             var pixels=(Color32[])stock.Clone();
-            int maxLen = Math.Max(1, Math.Max(desired.Length, current.Length));
-            int advance = Mathf.Min(25, 360 / maxLen);
-            Stamp(pixels, desired, 122, 111, advance);
-            Stamp(pixels, current, 122, 187, advance);
+            var type=DeskPrint.GlyphAtlas();
+            EnsureGlyphMetrics(type);
+            float wDesired=MeasureProportional(type,desired);
+            float wCurrent=MeasureProportional(type,current);
+            float scale=Mathf.Min(1.38f,356f/Mathf.Max(1f,Mathf.Max(wDesired,wCurrent)));
+            StampProportional(pixels,type,desired,122f,111f,scale);
+            StampProportional(pixels,type,current,122f,187f,scale);
             card.SetPixels32(pixels);card.Apply();
         }
 

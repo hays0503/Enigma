@@ -79,6 +79,7 @@ namespace EnigmaMod.UI
                     }
                 }
             }
+            if (markings != null && rotorRestCached && serviceBox != null) UpdateSlotHighlights();
         }
 
         private static float Ease(float dt) => 1f - Mathf.Exp(-dt * 13f);
@@ -114,8 +115,9 @@ namespace EnigmaMod.UI
             }
         }
 
-        private NavalRotorType HeldType => (NavalRotorType)Enum.Parse(typeof(NavalRotorType),
-            spares[chosenSpare].name.Substring("Rotor_".Length));
+        private NavalRotorType SpareRotorType(int slot) => (NavalRotorType)Enum.Parse(typeof(NavalRotorType),
+            spares[slot].name.Substring("Rotor_".Length));
+        private NavalRotorType HeldType => SpareRotorType(chosenSpare);
         // The machine shows its letter leaning three places towards the operator; in the hand it faces him.
         private float HeldRingAngle => EnigmaM4Controller.WheelAngle(spareRings[(int)HeldType] - 3);
 
@@ -241,25 +243,33 @@ namespace EnigmaMod.UI
                 hit.isTrigger = true;
                 hit.size = new Vector3(i < 5 ? .031f : .024f, .094f, .094f);
                 hit.enabled = activeSlot;
+                if (activeSlot)
+                {
+                    var card = slot.gameObject.AddComponent<BoxCollider>();
+                    card.isTrigger = true;
+                    card.center = new Vector3(0,.024f,.0595f);
+                    card.size = new Vector3(.026f,.002f,.009f);
+                }
             }
-            if (!machine.IsFourRotor) LabelM3Walzenkasten();
+            LabelWalzenkasten(machine.IsFourRotor);
             UpdateSpares();
             dayCard = AddHandle("Enigma_Day_Card", model.transform, model.transform.position,
                 new Vector3(.119f,.007f,.0595f)).transform;
             controls = model.GetComponentsInChildren<Collider>(true);
         }
 
-        // The single Walzenkasten prefab is engraved "WALZENKASTEN M4 / I-VIII · β/γ · UKW".
-        // On an M3 desk the brass plate area of its atlas is replaced with the M3 engraving
-        // from Tools/build_walzenkasten_m3_plate.ps1 (top-origin atlas pixels below).
+        // Replace the Walzenkasten brass nameplate area of the shared atlas with the Fraktur
+        // engraving from Tools/build_walzenkasten_plates.py (top-origin atlas pixels below).
         private const string M3PlateFile = "walzenkasten-m3-plate.png";
+        private const string M4PlateFile = "walzenkasten-m4-plate.png";
         private const int BoxAtlasSize = 2048, PlateX = 1693, PlateTop = 1544, PlateWidth = 326, PlateHeight = 140;
         // Rows of the plate that carry no engraving in any map; they replace the engraved rows
         // (title and second line, with their bevel) in the normal/occlusion/etc. maps.
         private const int EngravedTop = 1572, EngravedBottom = 1649, BlankTop = 1650, BlankRows = 34;
-        private readonly Dictionary<string, Texture2D> m3BoxMaps = new Dictionary<string, Texture2D>();
+        private readonly Dictionary<string, Texture2D> boxPlateMaps = new Dictionary<string, Texture2D>();
+        private bool? boxPlateFourRotor;
 
-        private void LabelM3Walzenkasten()
+        private void LabelWalzenkasten(bool fourRotor)
         {
             Material source = null;
             foreach (Renderer r in serviceBox.GetComponentsInChildren<Renderer>(true))
@@ -267,7 +277,7 @@ namespace EnigmaMod.UI
                     if (m != null && m.mainTexture != null && m.mainTexture.name == "Enigma_M4_Rotors_Albedo") source = m;
             if (source == null || source.mainTexture.width != BoxAtlasSize || source.mainTexture.height != BoxAtlasSize)
             {
-                Debug.LogWarning("[EnigmaMod] Walzenkasten atlas not found; M3 plate keeps the M4 engraving");
+                Debug.LogWarning("[EnigmaMod] Walzenkasten atlas not found; plate keeps bundle engraving");
                 return;
             }
             var originals = new Dictionary<string, Texture>();
@@ -276,14 +286,17 @@ namespace EnigmaMod.UI
                 Texture map = source.GetTexture(property);
                 if (map != null && map.width == BoxAtlasSize && map.height == BoxAtlasSize) originals[property] = map;
             }
-            if (m3BoxMaps.Count == 0)
+            if (boxPlateMaps.Count == 0 || boxPlateFourRotor != fourRotor)
             {
+                foreach (Texture2D t in boxPlateMaps.Values) Object.Destroy(t);
+                boxPlateMaps.Clear();
+                boxPlateFourRotor = fourRotor;
                 var plate = new Texture2D(2, 2, TextureFormat.RGBA32, false, false);
                 try
                 {
-                    string file = ModPaths.ModelsFile(M3PlateFile);
+                    string file = ModPaths.ModelsFile(fourRotor ? M4PlateFile : M3PlateFile);
                     if (!plate.LoadImage(System.IO.File.ReadAllBytes(file)) || plate.width != PlateWidth || plate.height != PlateHeight)
-                        throw new System.IO.IOException("Unexpected M3 plate image " + file);
+                        throw new System.IO.IOException("Unexpected Walzenkasten plate image " + file);
                     foreach (var pair in originals)
                     {
                         bool color = pair.Key == "_MainTex" || pair.Key == "_EmissionMap";
@@ -298,14 +311,15 @@ namespace EnigmaMod.UI
                                     copy.GetPixels(PlateX, BoxAtlasSize - 1 - blank, PlateWidth, 1));
                             }
                         copy.Apply(true, true);
-                        m3BoxMaps.Add(pair.Key, copy);
+                        boxPlateMaps.Add(pair.Key, copy);
                     }
                 }
                 catch (Exception e)
                 {
-                    foreach (Texture2D t in m3BoxMaps.Values) Object.Destroy(t);
-                    m3BoxMaps.Clear();
-                    Debug.LogWarning("[EnigmaMod] M3 Walzenkasten plate unavailable: " + e.Message);
+                    foreach (Texture2D t in boxPlateMaps.Values) Object.Destroy(t);
+                    boxPlateMaps.Clear();
+                    boxPlateFourRotor = null;
+                    Debug.LogWarning("[EnigmaMod] Walzenkasten plate unavailable: " + e.Message);
                     return;
                 }
                 finally
@@ -321,7 +335,7 @@ namespace EnigmaMod.UI
                 {
                     if (mats[i] == null || mats[i].mainTexture != source.mainTexture) continue;
                     r.GetPropertyBlock(block, i);
-                    foreach (var pair in m3BoxMaps)
+                    foreach (var pair in boxPlateMaps)
                         if (mats[i].HasProperty(pair.Key) && mats[i].GetTexture(pair.Key) == originals[pair.Key])
                             block.SetTexture(pair.Key, pair.Value);
                     r.SetPropertyBlock(block, i);
@@ -385,6 +399,17 @@ namespace EnigmaMod.UI
         private void UpdateSpares()
         {
             var available = RemainingWheels(machine.installedRotorTypes, machine.installedReflectorType);
+            // Keep unchanged wheels in their actual compartments. The removed wheel
+            // fills the vacated place instead of shuffling the entire box.
+            for (int i = 0; i < available.Count; i++)
+            {
+                if (spares[i] == null) continue;
+                int j = available.IndexOf(spares[i].name);
+                if (j < 0 || j == i) continue;
+                string displaced = available[i];
+                available[i] = available[j];
+                available[j] = displaced;
+            }
             for (int i = 0; i < available.Count; i++)
             {
                 if (spares[i] != null && spares[i].name == available[i]) continue;
@@ -401,6 +426,7 @@ namespace EnigmaMod.UI
                 spares[i] = newWheel;
                 RememberRest(i);
             }
+            if (markings != null && markings.gameObject == machine.gameObject) markings.LabelWheelBox(serviceBox,spareSlots,spares);
             for (int i = available.Count; i < spares.Length; i++)
             {
                 if (spares[i] != null)
@@ -428,18 +454,19 @@ namespace EnigmaMod.UI
 
         private void SnapWheelBoxClosed()
         {
+            CancelSelection();
             boxLidTarget = boxLidCurrent = 0f;
             if (boxLid != null) boxLid.localRotation = Quaternion.identity;
         }
 
-        private void CancelSelection() { selectedRotor = chosenSpare = -1; }
+        private void CancelSelection() { CancelWheelPress(); selectedRotor = chosenSpare = -1; }
 
         private bool ChooseSpare(string name)
         {
-            if (!BoxOpen || boxLidCurrent != 1f || !machine.SpindleReady) return false;
+            if (!BoxOpen || boxLidCurrent != 1f || patch.IsHoldingPlug) return false;
             int slot = Array.FindIndex(spareSlots, t => t.name == name);
             if (slot < 0 || (!machine.IsFourRotor && slot >= 5) || spares[slot] == null) return false;
-            if (slot == 6) return ExchangeReflector();
+            if (slot == 6) return machine.SpindleReady && ExchangeReflector();
             selectedRotor = -1;
             chosenSpare = chosenSpare == slot ? -1 : slot;
             if (chosenSpare >= 0) heldAngle = HeldRingAngle;
@@ -508,20 +535,8 @@ namespace EnigmaMod.UI
             }
             if (chosenSpare >= 0)
             {
-                if ((chosenSpare == 5) != (slot == 3)) return false;
-                // The two wheels change hands: each sets off from where the other was.
-                Transform held = spares[chosenSpare].transform, seat = machine.rotors[slot];
-                Vector3 handPoint = held.position, seatPoint = seat.position;
-                Quaternion handTurn = held.rotation, seatTurn = seat.rotation;
-                string removed = "Rotor_" + machine.installedRotorTypes[slot];
-                if (!ReplaceWheel(slot, HeldType)) return false;
-                seat.SetPositionAndRotation(handPoint, handTurn);
-                seatingSlot = slot;
-                FunkraumAudio.PlayRotorSwap(machine);
-                FinishExchange();
-                var back = Array.Find(spares, wheel => wheel != null && wheel.name == removed);
-                if (back != null) back.transform.SetPositionAndRotation(seatPoint, seatTurn);
-                return true;
+                Transform held = spares[chosenSpare].transform;
+                return ExchangeSpare(slot,chosenSpare,true,held.position,held.rotation);
             }
             else if (reverse && slot < 3)
             {
@@ -637,7 +652,7 @@ namespace EnigmaMod.UI
         {
             bool lid = CaseReady && machine.LidAccessible;
             bool cover = IsOpen(machine.rotorCoverPivot);
-            if (PointsAtHeldWheel(ray)) return HeldWheel;
+            if (!draggingWheel && PointsAtHeldWheel(ray)) return HeldWheel;
             Collider closest = null;
             float distance = OperatingDistance;
             foreach (var control in controls)
@@ -645,6 +660,8 @@ namespace EnigmaMod.UI
                 if (control == null || !control.enabled || !control.gameObject.activeInHierarchy ||
                     !control.Raycast(ray, out RaycastHit hit, distance)) continue;
                 string name = control.name;
+                if (draggingWheel && (name == wheelPress || name == "Enigma_Spindle_Control" ||
+                    name == "Rotor_Spindle_Mesh")) continue;
                 if (name == "Enigma_Lid_Hinge" && !machine.IsLidDetached) continue;
                 if (name.StartsWith("Spare_Slot_", StringComparison.Ordinal))
                 {
@@ -691,6 +708,7 @@ namespace EnigmaMod.UI
             if (desk == null || !desk.isActiveAndEnabled) return false;
             if (desk.keyBookOpen || desk.notebook || (desk.cipherSheet != null && desk.cipherSheet.Held)) return true;
             if (!desk.showSession) return false;
+            if (desk.wheelPress != null) return true;
             var camera = desk.OperatingCamera();
             var point = DeskPointerPosition;
             if (camera == null || !camera.pixelRect.Contains(point) || desk.BlockingGraphic(point) != null)
@@ -707,7 +725,8 @@ namespace EnigmaMod.UI
                 interaction.HandlePointer(ray, click && socket);
             else
                 interaction.ClearHover();
-            if (target == null) return;
+            if (target == null) { lastHoveredControl = null; return; }
+            lastHoveredControl = target;
             hint = DescribeControl(target);
             // Pushed back through the flap, the held plug takes its whole cord along.
             if (click && patch.IsHoldingPlug && target == "Stecker_Door_Handle")
@@ -733,7 +752,7 @@ namespace EnigmaMod.UI
             }
             if (click && !socket && !patch.IsHoldingPlug)
             {
-                Operate(target, shift);
+                if (shift || !BeginWheelPress(target, DeskPointerPosition)) Operate(target, shift);
             }
         }
     }

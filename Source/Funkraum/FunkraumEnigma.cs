@@ -373,14 +373,17 @@ namespace EnigmaMod.UI
         {
             if (caseFocus == null || room == null || machine == null) return;
             Vector3 desired;
+            bool bayOpen = IsOpen(machine.rotorCoverPivot) || machine.IsSpindleRaised;
             int mode = BoardOpen || (patch != null && patch.IsHoldingPlug) ? 3
-                : IsOpen(machine.rotorCoverPivot) || machine.IsSpindleRaised ? 2
+                : bayOpen && BoxOpen ? 5
+                : bayOpen ? 2
                 : BoxOpen ? 4 : 1;
             switch (mode)
             {
                 case 2: desired = new Vector3(.025f, .148f, -.062f); break; // Rotor bay + spindle
                 case 3: desired = new Vector3(0f, .052f, .138f); break;     // Steckerbrett front face
                 case 4: desired = new Vector3(.095f, .112f, -.018f); break; // Walzenkasten + machine
+                case 5: desired = new Vector3(.078f, .135f, -.052f); break; // Rotor bay + Walzenkasten together
                 default: desired = new Vector3(0f, .108f, -.018f); break;   // Keyboard + lampboard + windows
             }
             float blend = 1f - Mathf.Exp(-Time.unscaledDeltaTime * 9f);
@@ -402,10 +405,12 @@ namespace EnigmaMod.UI
                 eye = new Vector3(0f,.265f,.52f);
                 facing = Quaternion.LookRotation(desired - eye);
             }
-            else if (mode == 2 || mode == 4)
+            else if (mode == 2 || mode == 4 || mode == 5)
             {
                 // Keep the horizon parallel to the rows of keys when leaning sideways.
-                eye = mode == 2 ? new Vector3(.025f,.47f,.016f) : new Vector3(.135f,.55f,.075f);
+                eye = mode == 2 ? new Vector3(.025f,.47f,.016f)
+                    : mode == 5 ? new Vector3(.090f,.535f,.032f)
+                    : new Vector3(.135f,.55f,.075f);
                 facing = Quaternion.LookRotation(new Vector3(0f, desired.y - eye.y, desired.z - eye.z));
             }
             deskEye = Vector3.Lerp(deskEye, eye, blend);
@@ -452,6 +457,7 @@ namespace EnigmaMod.UI
             UpdateCasePose();
             StepDeskControlAnimations();
             var camera=OperatingCamera();
+            FollowWheel(camera);
             if(portfolio!=null)portfolio.Step(camera,keyBookOpen);
             UpdateTableOverlays();
             if(cipherSheet!=null)
@@ -835,6 +841,7 @@ namespace EnigmaMod.UI
 
         private void OnDisable()
         {
+            CancelSelection();
             RestoreTableOverlays();
             RestoreWallPanel();
             radioNav.ReleaseDesk();
@@ -850,7 +857,7 @@ namespace EnigmaMod.UI
         {
             pointerHint = null;
             if (portfolio != null) portfolio.SetDeskHover(-1);
-            if (saves != null && saves.IsLoading) return;
+            if (saves != null && saves.IsLoading) { CancelWheelPress(); return; }
             PollDiagnosticsKey();
             hint = null;
             showSession = showReception = false;
@@ -859,7 +866,7 @@ namespace EnigmaMod.UI
                 nextInstallAttempt = Time.unscaledTime + 1f;
                 RefreshInstallation();
             }
-            if(machine==null||!machine.gameObject.activeInHierarchy){CapturePaperKeys(false);SetDeskPointer(false);return;}
+            if(machine==null||!machine.gameObject.activeInHierarchy){CancelWheelPress();CapturePaperKeys(false);SetDeskPointer(false);return;}
             KeepDeskPropsUnoccluded();
             if (pressedKey != '\0' && Time.unscaledTime >= releaseAt)
             {
@@ -882,6 +889,7 @@ namespace EnigmaMod.UI
             bool heldPad=PadInHands();
             if (!heldPad) padPreviewShown = false;
             bool atSeat = camera != null && SeatedAtEnigma();
+            if (wheelPress != null && (!atSeat || heldPad || !CanMoveWheels)) CancelWheelPress();
             if (!atSeat && !heldPad)
             {
                 keyBookOpen=false;
@@ -898,6 +906,7 @@ namespace EnigmaMod.UI
             }
             if (IsGameUiBlockingKeyboard())
             {
+                CancelWheelPress();
                 keyboardAtMachine = false;
                 CapturePaperKeys(false);
                 HidePointerHint();
@@ -953,6 +962,15 @@ namespace EnigmaMod.UI
             }
 
             StopReplay();
+            if (wheelPress != null)
+            {
+                Vector2 point = DeskPointerPosition;
+                if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1) ||
+                    !camera.pixelRect.Contains(point) || BlockingGraphic(point) != null)
+                    CancelWheelPress();
+                else ContinueWheelPress(camera,point,Input.GetMouseButton(0),Input.GetMouseButtonUp(0));
+                return;
+            }
             if(atSeat)
             {
                 if(Input.GetKeyDown(KeyCode.Escape))
@@ -1132,6 +1150,7 @@ namespace EnigmaMod.UI
             }
             if (!atSeat) return;
             hint = null;
+            lastHoveredControl = null;
             if(!wheelInFront && PointPortfolio(camera,screenPoint,click))return;
             HandlePointer(ray, click, shift);
             if (hint == null && !patch.IsHoldingPlug )
@@ -1339,6 +1358,7 @@ namespace EnigmaMod.UI
                 caseRequested=false;caseTravel=0f;
                 ApplyCasePose();
                 markings=EnigmaDeskMarkings.Attach(machine,dwsShader,keySlip,caseWorkRotation,m4GlyphMask);
+                markings.LabelWheelBox(serviceBox,spareSlots,spares);
                 if (machine.IsFourRotor != fourRotor)
                     throw new InvalidOperationException("Enigma " + type + " model has " + machine.rotors.Length + " rotors");
                 Debug.Log("[EnigmaMod] Funkraum Enigma " + type + " installed on " + radio.gameObject.scene.name
@@ -1501,6 +1521,8 @@ namespace EnigmaMod.UI
                 return true;
             }
             if (control == "Enigma_Spares") return ToggleWheelBox();
+            if (control.StartsWith("Spare_Slot_", StringComparison.Ordinal)) return ChooseSpare(control);
+            if (control == HeldWheel) return chosenSpare >= 0 && TurnHeldRing(secondary);
             if (control == "Enigma_Lid_Control")
             {
                 if(!CaseReady)
@@ -1542,8 +1564,6 @@ namespace EnigmaMod.UI
                 return success;
             }
             if (control.StartsWith("UKW_", StringComparison.Ordinal)) return ExchangeReflector();
-            if (control.StartsWith("Spare_Slot_", StringComparison.Ordinal)) return ChooseSpare(control);
-            if (control == HeldWheel) return chosenSpare >= 0 && TurnHeldRing(secondary);
             if (control == "Power_4V_Socket") return TogglePower();
             if (control == "Switch_LampDeck_Left" || control == "Switch_LampDeck_Right")
                 return ToggleDeckLock(control == "Switch_LampDeck_Right");
@@ -1638,7 +1658,10 @@ namespace EnigmaMod.UI
             if (machine != null) Destroy(machine.gameObject);
             if (bundle != null) bundle.Unload(true);
             foreach (Material material in runtimeMaterials.Values) Destroy(material);
-            foreach (Texture2D map in m3BoxMaps.Values) Destroy(map);
+            foreach (Texture2D map in boxPlateMaps.Values) Destroy(map);
+            boxPlateMaps.Clear();
+            boxPlateFourRotor = null;
+            UnloadUiFont();
             FunkraumAudio.Cleanup();
         }
     }

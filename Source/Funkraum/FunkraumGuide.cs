@@ -400,9 +400,13 @@ namespace EnigmaMod.UI
                 return Tr("Ящик запасных роторов · ЛКМ — ", "Walzenkasten · LMT — ", "Spare rotor box · LMB — ") +
                     (BoxOpen ? Tr("закрыть.", "schließen.", "close.") : Tr("открыть.", "öffnen.", "open."));
             if (target == HeldWheel)
-                return HeldWheelLabel + Tr(" · ЛКМ / колесо — повернуть кольцо, Shift — назад. ЛКМ по месту на оси — установить.",
-                    " · LMT / Rad — Ring drehen, Shift — zurück. LMT auf Achsplatz — einsetzen.",
-                    " · LMB / Wheel — turn ring, Shift — back. LMB on a spindle slot — install.");
+                return HeldWheelLabel + (machine.SpindleReady
+                    ? Tr(" · ЛКМ / колесо — повернуть кольцо, Shift — назад. ЛКМ по месту на оси — установить.",
+                        " · LMT / Rad — Ring drehen, Shift — zurück. LMT auf Achsplatz — einsetzen.",
+                        " · LMB / Wheel — turn ring, Shift — back. LMB on a spindle slot — install.")
+                    : Tr(" · ЛКМ / колесо — повернуть кольцо, Shift — назад. Для установки поднимите ось. ПКМ — вернуть.",
+                        " · LMT / Rad — Ring drehen, Shift — zurück. Zum Einsetzen Achse anheben. RMT — zurücklegen.",
+                        " · LMB / Wheel — turn ring, Shift — back. Raise spindle to install. RMB — put back."));
             if (target.StartsWith("Spare_Slot_", StringComparison.Ordinal))
             {
                 int i = Array.FindIndex(spareSlots, t => t.name == target);
@@ -412,11 +416,15 @@ namespace EnigmaMod.UI
                     .Replace("Rotor_", Tr("Ротор ", "Walze ", "Rotor "))
                     .Replace("UKW_", Tr("Отражатель ", "UKW ", "Reflector "))
                     .Replace("_Dunn", " (" + Localization.GetThinReflectorLabel() + ")");
+                if (i < 6)
+                    itemLabel += Tr(" · Кольцо ", " · Ring ", " · Ring ") + (char)('A' + spareRings[(int)SpareRotorType(i)]);
+                if (i == 6)
+                    return itemLabel + (machine.IsSpindleRaised
+                        ? Tr(" · Перетащите на отражатель или щёлкните для замены.", " · Auf die UKW ziehen oder zum Wechseln anklicken.", " · Drag onto the reflector or click to swap.")
+                        : Tr(" · Откройте крышку роторов и поднимите ось.", " · Walzendeckel öffnen und Achse anheben.", " · Open rotor cover and raise spindle."));
                 return itemLabel + (machine.IsSpindleRaised
-                    ? (i == 6
-                        ? Tr(" · ЛКМ — заменить отражатель.", " · LMT — UKW wechseln.", " · LMB — swap reflector.")
-                        : Tr(" · ЛКМ — выбрать, затем укажите место на оси.", " · LMT — wählen, dann Platz auf Achse klicken.", " · LMB — pick, then click a spindle slot."))
-                    : Tr(" · Откройте крышку роторов и поднимите ось.", " · Walzendeckel öffnen und Achse anheben.", " · Open rotor cover and raise spindle."));
+                    ? Tr(" · Тяните ЛКМ на ось или выберите щелчком.", " · Mit LMT auf die Achse ziehen oder anklicken.", " · Drag onto the spindle or click to pick up.")
+                    : Tr(" · ЛКМ — взять и настроить кольцо.", " · LMT — aufnehmen und Ring einstellen.", " · LMB — pick up and set ring."));
             }
             if (target == "Enigma_Lid_Control")
             {
@@ -477,7 +485,9 @@ namespace EnigmaMod.UI
                     (machine.IsExternal4VPlugged ? Tr("отключить штекер.", "abziehen.", "unplug.") : Tr("подключить штекер.", "einstecken.", "plug in."));
             if (target.StartsWith("UKW_", StringComparison.Ordinal))
                 return Localization.GetReflectorLabel() + " " + key.UkwText() + (machine.IsSpindleRaised
-                    ? Tr(" · ЛКМ — сменить B ↔ C.", " · LMT — B ↔ C wechseln.", " · LMB — toggle B ↔ C.")
+                    ? (IsThinReflector(target) && BoxOpen
+                        ? Tr(" · Тяните на UKW в ящике или щёлкните для замены.", " · Auf die UKW im Kasten ziehen oder zum Wechseln anklicken.", " · Drag onto the spare UKW or click to swap.")
+                        : Tr(" · ЛКМ — сменить B / C.", " · LMT — B / C wechseln.", " · LMB — toggle B / C."))
                     : Tr(" · Для замены поднимите ось.", " · Zum Wechseln Achse anheben.", " · Raise spindle to swap."));
             if (target == "Stecker_Door_Handle")
                 return Localization.GetPlugboardLabel() + " · " + Tr("ЛКМ — ", "LMT — ", "LMB — ") +
@@ -525,8 +535,8 @@ namespace EnigmaMod.UI
                         ? Tr(" · Крайнее левое место M4 только для Beta / Gamma.", " · Linker M4-Platz nur für Beta / Gamma.", " · Leftmost M4 slot accepts Beta / Gamma only.")
                         : Tr(" · ЛКМ — установить выбранный ротор. ПКМ — отмена.", " · LMT — gewählte Walze einsetzen. RMT — Abbruch.", " · LMB — install picked rotor. RMB — cancel."));
                     return name + (i == 3
-                        ? Tr(" · ЛКМ — Beta ↔ Gamma. Колесо — кольцо.", " · LMT — Beta ↔ Gamma. Rad — Ring.", " · LMB — Beta ↔ Gamma. Wheel — ring.")
-                        : Tr(" · ЛКМ — заменить, колесо — кольцо, Shift+ЛКМ — обмен.", " · LMT — wechseln, Rad — Ring, Shift+LMT — tauschen.", " · LMB — swap, wheel — ring, Shift+LMB — exchange."));
+                        ? Tr(" · Тяните к Beta / Gamma в ящике. ЛКМ — сменить, колесо — кольцо.", " · Auf Beta / Gamma im Kasten ziehen. LMT — wechseln, Rad — Ring.", " · Drag to Beta / Gamma in the box. Click to swap, scroll for ring.")
+                        : Tr(" · Тяните на другой ротор или в ящик. ЛКМ — сменить, колесо — кольцо, Shift+ЛКМ — обмен.", " · Auf Walze oder in Kasten ziehen. LMT — wechseln, Rad — Ring, Shift+LMT — tauschen.", " · Drag to a wheel or the box. Click to cycle, scroll for ring, Shift+LMB to swap."));
                 }
             return null;
         }
@@ -938,7 +948,7 @@ namespace EnigmaMod.UI
             border.effectDistance = new Vector2(1f, -1f);
 
             Font font = LoadUiFont();
-            titleText = AddLabel("Title", font, new Color(1f, .80f, .44f), FontStyle.Bold);
+            titleText = AddLabel("Title", font, new Color(1f, .80f, .44f), FontStyle.Normal);
             noteText = AddLabel("Help", font, new Color(.965f, .943f, .835f), FontStyle.Normal);
             noteText.supportRichText = true;
             var lamp = new GameObject("CW signal", typeof(RectTransform), typeof(Image));
@@ -968,8 +978,8 @@ namespace EnigmaMod.UI
             if (guideCanvas == null) BuildGuide();
             guideCanvas.enabled = cipherSheet==null||!cipherSheet.Held;
             float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 760f), .75f, 2.2f);
-            noteText.fontSize = Mathf.RoundToInt(14.5f * scale);
-            titleText.fontSize = Mathf.RoundToInt(15.5f * scale);
+            noteText.fontSize = Mathf.RoundToInt(15f * scale);
+            titleText.fontSize = Mathf.RoundToInt(16.5f * scale);
             if (showReception)
             {
                 bool noAudio = radioNav.AudioUnavailable;

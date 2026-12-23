@@ -11,10 +11,32 @@ namespace EnigmaMod.UI
         private string pointerHint;
         private Vector2 pointerHintPosition;
         private static Font sharedUiFont;
+        private static AssetBundle sharedUiFontBundle;
 
         internal static Font LoadUiFont()
         {
             if (sharedUiFont != null) return sharedUiFont;
+            string bundlePath = ModPaths.ModelsFile("enigma_font");
+            try
+            {
+                if (sharedUiFontBundle == null && System.IO.File.Exists(bundlePath))
+                    sharedUiFontBundle = AssetBundle.LoadFromFile(bundlePath);
+                if (sharedUiFontBundle != null)
+                {
+                    sharedUiFont = sharedUiFontBundle.LoadAsset<Font>("KriegsmarineFraktur1939");
+                    if (sharedUiFont == null)
+                    {
+                        Font[] all = sharedUiFontBundle.LoadAllAssets<Font>();
+                        if (all != null && all.Length > 0) sharedUiFont = all[0];
+                    }
+                    if (sharedUiFont != null) return sharedUiFont;
+                }
+                Debug.LogWarning("[EnigmaMod] enigma_font bundle unavailable at " + bundlePath + "; falling back to OS fonts");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("[EnigmaMod] Failed loading enigma_font bundle: " + e.Message);
+            }
             string[] candidates = { "Segoe UI", "Arial", "Liberation Sans", "DejaVu Sans" };
             try
             {
@@ -29,6 +51,16 @@ namespace EnigmaMod.UI
             if (sharedUiFont == null)
                 sharedUiFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
             return sharedUiFont;
+        }
+
+        internal static void UnloadUiFont()
+        {
+            sharedUiFont = null;
+            if (sharedUiFontBundle != null)
+            {
+                sharedUiFontBundle.Unload(true);
+                sharedUiFontBundle = null;
+            }
         }
 
         private void SetPointerHint(string text, Vector2 position)
@@ -54,7 +86,7 @@ namespace EnigmaMod.UI
             }
             EnsureEnigmaHoverUi();
             float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 760f), 0.75f, 2.2f);
-            int fontSize = Mathf.RoundToInt(13.5f * scale);
+            int fontSize = Mathf.RoundToInt(14.5f * scale);
             enigmaHoverLabel.fontSize = fontSize;
             enigmaHoverLabel.text = pointerHint;
 
