@@ -14,6 +14,7 @@ namespace EnigmaMod
         {
             Debug.Log("[EnigmaMod] ======= ENIGMA MOD LOADING =======");
             EnigmaConfig.Load(GetType().Assembly);
+            NavalBook.DataDirectory = ModPaths.ModelsDir;
             try
             {
                 Debug.Log("[EnigmaMod] Version: 1.0.1");

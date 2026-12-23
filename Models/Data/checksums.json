@@ -1,0 +1,54 @@
+{
+  "tafel-template.jpg": {
+    "bytes": 87645,
+    "sha256": "58aa77b4cd079e1fa7879a703c85c11fad9a7075c592da11a74244f8e8add3ab"
+  },
+  "quelle-front-2499.jpg": {
+    "bytes": 180837,
+    "sha256": "5e244c2e347337c5fefc7f932a82d099c4130dd7085338eb41d3de084e4699bf"
+  },
+  "kennwort-patch-1.png": {
+    "bytes": 4605,
+    "sha256": "440ae532d3eb63b8968f8537887eb44cd30c023aeaf295955b978073a6ae3b2b"
+  },
+  "kennwort-patch-2.png": {
+    "bytes": 4398,
+    "sha256": "75e141e929167f07fe1750b546a398f4eda90cc56dad057b5ad048b1ec8a95a0"
+  },
+  "kennwort-patch-3.png": {
+    "bytes": 4523,
+    "sha256": "c61bae2bc1efd7bb60120c4f4d8e7654baaaff61db1679888e7d13efec551716"
+  },
+  "kennwort-patch-4.png": {
+    "bytes": 4557,
+    "sha256": "7e01ebffb3a2aaaa64b7a7fb5012e5beaf6c53143b0cadcde5fdd60898e920a3"
+  },
+  "kennwort-patch-5.png": {
+    "bytes": 4676,
+    "sha256": "b83bfe3a4853ba6b92587fc6e6bc05ac872669a27d9b5d476ac25362e3262123"
+  },
+  "kennwort-patch-6.png": {
+    "bytes": 4354,
+    "sha256": "37d18c2d23d2b9779942eba12e996f722c1c15b1219a15af4e903b3433b0ecc9"
+  },
+  "kennwort-patch-7.png": {
+    "bytes": 4682,
+    "sha256": "8df9853e5e0916675643666e41492b19369de19d2b87137d89d631591975312b"
+  },
+  "register-page.jpg": {
+    "bytes": 144713,
+    "sha256": "57b76f58fbaeba011b2536fc3cd356ef9984b144c245af7078b39faa4b9e7414"
+  },
+  "register-ink.bin": {
+    "bytes": 186543,
+    "sha256": "54ba7ea55e3a7147ebe6667edb0c7434cd14b62bd5814ee96c1ebfb30fb81459"
+  },
+  "naval-register-columns.bin": {
+    "bytes": 52728,
+    "sha256": "555a7939a330c4f4b344e21aa6ff9d90b1216a77c841a49482723208009f5016"
+  },
+  "deskprint-atlas.bin.gz": {
+    "bytes": 41343,
+    "sha256": "50d44379e173d8931d6450b765c338cf72da49da200bbef9c0249e6ec1db543f"
+  }
+}

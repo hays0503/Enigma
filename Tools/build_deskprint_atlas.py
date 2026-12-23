@@ -1,4 +1,4 @@
-"""Rebuilds the Fraktur print atlas embedded in Source/Funkraum/DeskPrint.cs.
+"""Rebuilds the Fraktur print atlas saved to Models/Data/deskprint-atlas.bin.gz.
 
 Typeface: KriegsmarineFraktur1939.ttf (Tools/KriegsmarineFraktur1939.ttf).
 Falls back to Georgia only for unused Latin-1 / Cyrillic-extension slots absent
@@ -8,9 +8,7 @@ stays unchanged.
     python Tools/build_deskprint_atlas.py
 """
 import argparse
-import base64
 import gzip
-import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -31,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument("--font", type=Path, default=HERE / "KriegsmarineFraktur1939.ttf")
 parser.add_argument("--fallback", type=Path, default=Path("C:/Windows/Fonts/georgia.ttf"))
-parser.add_argument("--source", type=Path, default=HERE.parent / "Source" / "Funkraum" / "DeskPrint.cs")
+parser.add_argument("--out", type=Path, default=HERE.parent / "Models" / "Data" / "deskprint-atlas.bin.gz")
 args = parser.parse_args()
 
 font = ImageFont.truetype(str(args.font), SIZE)
@@ -75,11 +73,8 @@ for ch in CHARS:
                 compressed_glyphs.append((ch, gw))
     atlas += cell.tobytes()
 
-data = base64.b64encode(gzip.compress(bytes(atlas), 9, mtime=0)).decode("ascii")
-text = args.source.read_bytes().decode("utf-8")
-text, count = re.subn(r'(AtlasData=")[^"]*(")', lambda m: m.group(1) + data + m.group(2), text)
-if count != 1:
-    raise SystemExit("AtlasData not found")
-args.source.write_bytes(text.encode("utf-8"))
-print(f"Wrote {len(CHARS)} glyphs, {len(data)} chars; compressed={len(compressed_glyphs)} {compressed_glyphs[:12]}")
+compressed = gzip.compress(bytes(atlas), 9, mtime=0)
+args.out.parent.mkdir(parents=True, exist_ok=True)
+args.out.write_bytes(compressed)
+print(f"Wrote {len(CHARS)} glyphs, {len(compressed)} bytes to {args.out}; compressed={len(compressed_glyphs)} {compressed_glyphs[:12]}")
 print(f"Fallback ({len(used_fallback)} non-core slots): {''.join(used_fallback)}")
