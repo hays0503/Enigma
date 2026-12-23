@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using DWS.Common.InjectionFramework;
 using UBOAT.Game.Core.Data;
@@ -12,6 +14,8 @@ namespace EnigmaMod
         private static string cachedDetected;
         private static string lastOverride;
         private static string cachedResolved;
+        private static string loadedOverrideKey;
+        private static Dictionary<string, string> externalOverrides;
 
         public static string NormalizeLanguage(string raw)
         {
@@ -67,8 +71,71 @@ namespace EnigmaMod
         public static bool IsRussian => GetCurrentLanguage() == "russian";
         public static bool IsGerman => GetCurrentLanguage() == "german";
 
+        private static string ResolveOverrideKey()
+        {
+            string raw = (EnigmaConfig.Current.LanguageOverride ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(raw))
+            {
+                bool safe = true;
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    char c = raw[i];
+                    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+                    {
+                        safe = false;
+                        break;
+                    }
+                }
+                if (safe) return raw;
+            }
+            return GetCurrentLanguage();
+        }
+
+        private static Dictionary<string, string> GetExternalOverrides()
+        {
+            string key = ResolveOverrideKey();
+            if (loadedOverrideKey == key) return externalOverrides;
+            loadedOverrideKey = key;
+            externalOverrides = null;
+            try
+            {
+                string path = ModPaths.ModelsFile(Path.Combine("Languages", key + ".txt"));
+                if (!File.Exists(path)) return null;
+                var map = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (string rawLine in File.ReadAllLines(path))
+                {
+                    if (string.IsNullOrWhiteSpace(rawLine) || rawLine.StartsWith("#", StringComparison.Ordinal))
+                        continue;
+                    int tab = rawLine.IndexOf('\t');
+                    if (tab <= 0) continue;
+                    string k = Unescape(rawLine.Substring(0, tab));
+                    string v = Unescape(rawLine.Substring(tab + 1));
+                    if (k.Length > 0) map[k] = v;
+                }
+                if (map.Count > 0)
+                {
+                    externalOverrides = map;
+                    Debug.Log($"[EnigmaMod] Localization: loaded {map.Count} overrides from '{path}'");
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[EnigmaMod] Localization: failed reading overrides: " + e.Message);
+            }
+            return externalOverrides;
+        }
+
+        private static string Unescape(string s)
+        {
+            if (s.IndexOf('\\') < 0) return s;
+            return s.Replace("\\n", "\n").Replace("\\t", "\t").Replace("\\\\", "\\");
+        }
+
         public static string Tr(string ru, string de, string en)
         {
+            var overrides = GetExternalOverrides();
+            if (overrides != null && en != null && overrides.TryGetValue(en, out string custom))
+                return custom;
             switch (GetCurrentLanguage())
             {
                 case "russian": return ru;

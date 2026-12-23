@@ -52,6 +52,7 @@ if ($slips.Count) {
 
 $out = Join-Path $here "SaveFileTests.exe"
 $sources = @(
+    (Join-Path $root "Source\DecryptionJson.cs"),
     (Join-Path $root "Source\DecryptionRegistry.cs"),
     (Join-Path $root "Source\DecryptionStore.cs"),
     (Join-Path $root "Source\DeskRadiogram.cs"),
