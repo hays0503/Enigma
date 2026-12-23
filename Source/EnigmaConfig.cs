@@ -21,6 +21,9 @@ namespace EnigmaMod
 
         public string LanguageOverride = "";
 
+        // 2D HUD & tooltip font: "fraktur" (KriegsmarineFraktur1939) or "sans" (OS sans-serif).
+        public string HudFont = "fraktur";
+
         // Informational logs (registry, journal and radio views, preprocessing)
         // fire every frame while a message decrypts. Off by default; warnings and
         // errors are always logged.

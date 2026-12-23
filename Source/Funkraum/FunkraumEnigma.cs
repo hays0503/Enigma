@@ -1249,6 +1249,7 @@ namespace EnigmaMod.UI
                 if((deskMessage==null || deskMessage.Filed) && !keySheet.Confirmed && !keyBookOpen)
                     keySheet.Net=global::EnigmaMod.Patches.NativeRadioArrivalPatch.CurrentNetwork;
                 if (!machine.gameObject.activeSelf) machine.gameObject.SetActive(true);
+                if (saves == null || !saves.IsLoading) radioNav.ProbeAvailability(deskStool, room);
                 if (cipherSheet!=null && ResolveRadioPad() && (saves == null || !saves.IsLoading))
                 {
                     global::EnigmaMod.Patches.NativeRadioArrivalPatch.Pump(ship);

@@ -28,6 +28,9 @@ internal static class SaveFileTests
         RefusesToWipeUnreadableSave();
         CareersKeepTheirOwnFiles();
         MigratesLegacyFile();
+        BackupCreatedOnSecondWrite();
+        RecoversFromBackupWhenPrimaryCorrupt();
+        FailsWhenPrimaryAndBackupCorrupt();
     }
 
     // 8) One file per career: playing another career must not touch this
@@ -228,5 +231,63 @@ internal static class SaveFileTests
 
         TestHarness.SetCampaign("U-48", new DateTime(1941, 11, 4, 11, 0, 0));
         TestHarness.Check("switch: the first career still has its message", DecryptionRegistry.GetState("keep") != null);
+    }
+
+    // 10) Overwriting a valid save stores the previous valid snapshot in .bak.
+    private static void BackupCreatedOnSecondWrite()
+    {
+        TestHarness.ResetRegistry();
+        TestHarness.SetCampaign("U-505", new DateTime(1942, 5, 1, 8, 0, 0));
+        TestHarness.DeleteSave();
+        string bakPath = TestHarness.SavePath + ".bak";
+        if (File.Exists(bakPath)) File.Delete(bakPath);
+
+        DecryptionRegistry.StartDecryption("first", 2, "AB", "HI");
+        TestHarness.Check("backup: no .bak on very first write", !File.Exists(bakPath));
+
+        DecryptionRegistry.StartDecryption("second", 2, "CD", "OK");
+        TestHarness.Check("backup: .bak created on second write", File.Exists(bakPath));
+        string bakText = File.ReadAllText(bakPath);
+        TestHarness.Check("backup: contains previous state", bakText.Contains("\"MessageId\": \"first\""), bakText);
+        TestHarness.Check("backup: excludes newer state", !bakText.Contains("\"MessageId\": \"second\""), bakText);
+    }
+
+    // 11) Corrupt primary JSON transparently recovers from a valid .bak without
+    //     deleting or overwriting the broken primary file.
+    private static void RecoversFromBackupWhenPrimaryCorrupt()
+    {
+        TestHarness.ResetRegistry();
+        TestHarness.SetCampaign("U-505", new DateTime(1942, 5, 1, 8, 0, 0));
+        const string broken = "{ primary corrupted !!!";
+        TestHarness.WriteSave(broken);
+
+        var recovered = DecryptionRegistry.GetState("first");
+        TestHarness.Check("backup recovery: state loaded from .bak", recovered != null);
+        TestHarness.Eq("backup recovery: primary left untouched", TestHarness.ReadSave(), broken);
+        TestHarness.Eq("backup recovery: plaintext intact", DecryptionRegistry.GetPlaintext("first"), "HI");
+
+        // Writing a new valid state must NOT clobber the good .bak with broken primary bytes.
+        DecryptionRegistry.StartDecryption("third", 2, "EF", "GO");
+        string bakAfter = File.ReadAllText(TestHarness.SavePath + ".bak");
+        TestHarness.Check("backup recovery: corrupt primary did not overwrite good .bak",
+            bakAfter.Contains("\"MessageId\": \"first\""), bakAfter);
+    }
+
+    // 12) If both primary and .bak are corrupt, load fails safely and Save() refuses to wipe.
+    private static void FailsWhenPrimaryAndBackupCorrupt()
+    {
+        TestHarness.ResetRegistry();
+        TestHarness.SetCampaign("U-505", new DateTime(1942, 5, 1, 8, 0, 0));
+        const string brokenPrimary = "{ bad primary";
+        const string brokenBak = "{ bad bak";
+        TestHarness.WriteSave(brokenPrimary);
+        File.WriteAllText(TestHarness.SavePath + ".bak", brokenBak);
+
+        TestHarness.Check("both corrupt: GetState returns null", DecryptionRegistry.GetState("first") == null);
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var t = typeof(DecryptionRegistry);
+        ((Dictionary<string, DecryptionState>)t.GetField("states", flags).GetValue(null)).Clear();
+        t.GetMethod("Save", flags).Invoke(null, null);
+        TestHarness.Eq("both corrupt: primary not wiped", TestHarness.ReadSave(), brokenPrimary);
     }
 }

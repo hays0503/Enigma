@@ -562,11 +562,19 @@ namespace EnigmaMod.UI
         private string SetupProblem(DeskRadiogram job)
         {
             if (!keySheet.Confirmed)
+            {
+                if (job.Training)
+                    return (!job.Notes.Named ? "" : job.Notes.NetworkRead
+                        ? Tr("Сеть: ", "Bereich: ", "Network: ") + NavalSchedule.Name(job.Net) + " · "
+                        : Tr("Книга справа: Kenngruppenbuch → сеть. ", "Rechts: Kenngruppenbuch → Bereich. ", "Right rack: Kenngruppenbuch → network. ")) +
+                        Tr("Откройте конверт Schlüsseltafeln M на столе и поставьте штамп ", "Umschlag Schlüsseltafeln M öffnen und Blatt stempeln: ", "Open Schlüsseltafeln M envelope on desk and stamp ") +
+                        job.KeyDay.ToString("dd.MM.yy");
                 return (!job.Notes.Named ? "" : job.Notes.NetworkRead ?
                     Tr("Сеть радиограммы ","Bereich des Funkspruchs ","Message network ")+NavalSchedule.Name(job.Net)+"\n" :
                     Tr("Пары 2–4: первые буквы → Группы → столбец → сеть.\n","Paare 2–4: erste Buchstaben → Gruppen → Spalte → Bereich.\n","Pairs 2–4: first letters → group → column → network.\n"))+
                     Tr("Конверт ключей · поставьте штамп на листе ","Schlüsselumschlag · Blatt abstempeln: ","Key envelope · stamp the sheet for ")+
                     job.KeyDay.ToString("dd.MM.yy");
+            }
             var required = job.Key;
             if (key == null || required == null) return Tr("Проверьте ключ", "Schlüssel prüfen", "Check key");
             KeyMatches(required);
@@ -606,8 +614,10 @@ namespace EnigmaMod.UI
 
         private string NextStep()
         {
-            if (radioNav.Incompatible)
-                return Tr("Нужна совместимая версия RadioNavigation с ручным приёмом.", "Kompatible RadioNavigation-Version erforderlich.", "Matching RadioNavigation version required.");
+            if (radioNav.Unavailable)
+                return radioNav.Incompatible
+                    ? Tr("Нужна совместимая версия RadioNavigation с ручным приёмом.", "Kompatible RadioNavigation-Version erforderlich.", "Matching RadioNavigation version required.")
+                    : Tr("Мод RadioNavigation не найден. Установите его для работы со столом Enigma.", "RadioNavigation-Mod fehlt. Für den Enigma-Tisch bitte installieren.", "RadioNavigation mod not found. Install it to use the Enigma desk.");
             bool working = deskMessage != null && !deskMessage.Filed;
             if (working && retryReception)
                 return Tr("Приём прерван. Проверьте звук и настройку " + Channel() + ", нажмите «Запись Морзе» снова.", "Empfang unterbrochen. Ton und " + Channel() + " prüfen, erneut «Morse aufzeichnen».", "Reception interrupted. Check volume and " + Channel() + ", and press Record Morse again.");
@@ -619,7 +629,7 @@ namespace EnigmaMod.UI
                     Tr("   Другая — уголками бланка", "   Andere an den Blattecken", "   Others: corners of the form") +
                     "\n" + Tr("Приёмник ", "Empfänger ", "Receiver ") + Channel() + Tr(" → «Запись Морзе».", " → «Morse aufzeichnen».", " → Record Morse.");
             if (working && !deskWork.TransferDone) return reception != null && reception.Heard
-                ? Tr("Возьмите бланк: проверьте запись Морзе и переведите её в буквы.", "Blatt nehmen: Morse prüfen und in Buchstaben übertragen.", "Pick up the form: check the Morse and turn it into letters.")
+                ? Tr("Возьмите бланк Schlüsselzettel слева: проверьте запись Морзе и переведите её в буквы.", "Schlüsselzettel links nehmen: Morse prüfen und in Buchstaben übertragen.", "Pick up the Schlüsselzettel form on the left: check Morse and write letters.")
                 : (deskMessage.Training ? Tr("Учебная · ", "Übung · ", "Training · ") : "") +
                   Tr("Приёмник ", "Empfänger ", "Receiver ") + Channel() + Tr(" → «Запись Морзе».", " → «Morse aufzeichnen».", " → Record Morse.");
             if (working && deskMessage.Completed)
@@ -675,9 +685,13 @@ namespace EnigmaMod.UI
             if (!spindleHandled || !setup.Inner)
                 return reason + (machine.IsExternal4VPlugged
                     ? Tr("Отключите штекер 4 В.", "4 V abziehen.", "Unplug 4V.")
-                    : Tr("Откройте крышку роторов и поднимите ось.", "Walzendeckel öffnen und Achse anheben.", "Open the rotor cover and raise the spindle."));
+                    : deskMessage.Training
+                        ? Tr("Откройте крышку роторов, поднимите ось и берите роторы из ящика Walzenkasten слева.", "Walzendeckel öffnen, Achse heben, Walzen aus dem Walzenkasten links nehmen.", "Open rotor cover, raise spindle, take rotors from Walzenkasten box on the left.")
+                        : Tr("Откройте крышку роторов и поднимите ось.", "Walzendeckel öffnen und Achse anheben.", "Open the rotor cover and raise the spindle."));
             if (!setup.Plugs)
-                return reason + Tr("Откройте коммутатор и исправьте пары по листу ключа.", "Steckerbrett öffnen, Paare nach dem Schlüsselblatt korrigieren.", "Open the plugboard and correct the pairs from the key sheet.");
+                return reason + (deskMessage.Training
+                    ? Tr("Откройте переднюю крышку Steckerbrett и соедините пары кабелями.", "Vordere Steckerbrett-Klappe öffnen und Paare mit Kabeln stecken.", "Open the front Steckerbrett flap and patch pairs with cables.")
+                    : Tr("Откройте коммутатор и исправьте пары по листу ключа.", "Steckerbrett öffnen, Paare nach dem Schlüsselblatt korrigieren.", "Open the plugboard and correct the pairs from the key sheet."));
             if (deskMessage.Failed && deskWork.MachineWork && deskMessage.ResumeWindows != null)
                 return FailedHint(deskMessage);
             if (deskMessage.Failed || !deskWork.MachineWork)
@@ -941,10 +955,10 @@ namespace EnigmaMod.UI
             panel = background.GetComponent<RectTransform>();
             panel.pivot = panel.anchorMin = panel.anchorMax = new Vector2(.5f, 0f);
             var paper = background.GetComponent<Image>();
-            paper.color = new Color(.065f, .082f, .074f, .90f);
+            paper.color = new Color(.055f, .070f, .063f, .95f);
             paper.raycastTarget = false;
             var border = background.AddComponent<Outline>();
-            border.effectColor = new Color(.62f, .52f, .34f, .72f);
+            border.effectColor = new Color(.70f, .59f, .39f, .85f);
             border.effectDistance = new Vector2(1f, -1f);
 
             Font font = LoadUiFont();
@@ -958,28 +972,55 @@ namespace EnigmaMod.UI
             toneLamp.rectTransform.anchorMin = toneLamp.rectTransform.anchorMax = toneLamp.rectTransform.pivot = Vector2.one;
         }
 
+        private float radioNavNoticeUntil;
+        private bool radioNavNoticeShown;
+
         private void UpdateGuide()
         {
             bool pointerShown = UpdatePointerHint();
+            bool showRadioNavWarning = false;
+            if (radioNav.Unavailable && machine != null && machine.gameObject.activeInHierarchy)
+            {
+                if (!radioNavNoticeShown)
+                {
+                    radioNavNoticeShown = true;
+                    radioNavNoticeUntil = Time.unscaledTime + 12f;
+                }
+                showRadioNavWarning = Time.unscaledTime < radioNavNoticeUntil;
+            }
+            else if (!radioNav.Unavailable)
+            {
+                radioNavNoticeShown = false;
+                radioNavNoticeUntil = 0f;
+            }
             string guideHint = (cipherSheet != null && cipherSheet.Held)
                 ? hint
                 : (pointerShown || pointerHint != null ? null : hint);
             if (machine == null || !machine.gameObject.activeInHierarchy || key == null ||
-                (!showSession && !showReception && !keyBookOpen && guideHint == null))
+                (!showSession && !showReception && !keyBookOpen && guideHint == null && !showRadioNavWarning))
             {
                 if (guideCanvas != null) guideCanvas.enabled = false;
                 return;
             }
-            if (keyBookOpen || (guideHidden && !PadInHands()))
+            if (keyBookOpen || (guideHidden && !PadInHands() && !showRadioNavWarning))
             {
                 if (guideCanvas != null) guideCanvas.enabled = false;
                 return;
             }
             if (guideCanvas == null) BuildGuide();
+            Font activeFont = LoadUiFont();
+            if (titleText.font != activeFont) titleText.font = activeFont;
+            if (noteText.font != activeFont) noteText.font = activeFont;
             guideCanvas.enabled = cipherSheet==null||!cipherSheet.Held;
             float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 760f), .75f, 2.2f);
-            noteText.fontSize = Mathf.RoundToInt(15f * scale);
-            titleText.fontSize = Mathf.RoundToInt(16.5f * scale);
+            noteText.fontSize = Mathf.RoundToInt(16.5f * scale);
+            titleText.fontSize = Mathf.RoundToInt(18f * scale);
+            if (showRadioNavWarning && !showSession && !showReception)
+            {
+                Panel(Tr("ENIGMA · ТРЕБУЕТСЯ RADIONAVIGATION", "ENIGMA · RADIONAVIGATION ERFORDERLICH", "ENIGMA · RADIONAVIGATION REQUIRED"),
+                    NextStep(), scale);
+                return;
+            }
             if (showReception)
             {
                 bool noAudio = radioNav.AudioUnavailable;

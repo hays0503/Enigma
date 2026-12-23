@@ -91,10 +91,15 @@ namespace EnigmaMod.UI
         private Func<char> draftCommand;
         private Func<Ray, bool, string> pointBook;
         private Func<bool, bool> openBook;
+        private bool missingWarned;
+        private float firstMissingAt = -1f;
+        private float nextSeatProbe;
 
         private bool PadActive => pad != null && pad.isActiveAndEnabled;
 
         internal bool Incompatible { get; private set; }
+        internal bool Missing { get; private set; }
+        internal bool Unavailable => Incompatible || Missing;
         internal bool Writing => PadActive && writing != null && (bool)writing.GetValue(pad, null);
         internal bool RecordingOther => PadActive && recordingOther != null && (bool)recordingOther.GetValue(pad, null);
         internal void Preview(string date, ManualReception notes)
@@ -139,50 +144,92 @@ namespace EnigmaMod.UI
             preview = null;
             draftCommand = null;
             Incompatible = false;
+            Missing = false;
+            missingWarned = false;
+            firstMissingAt = -1f;
+            nextSeatProbe = 0f;
             nextPadLookup = 0f;
+        }
+
+        private bool TryBindSeat(Transform deskStool)
+        {
+            if (seat != null) return true;
+            if (deskStool == null) return false;
+            seatView = null;
+            Transform node = deskStool.Find(SeatObjectName);
+            if (node == null) return false;
+            foreach (var component in node.GetComponents<MonoBehaviour>())
+            {
+                if (component == null || component.GetType().FullName != SeatTypeName) continue;
+                seat = component;
+                seatEye = node.Find("RadioDFCamAnchor");
+                followingDesk = false;
+                var type = component.GetType();
+                seatView = type.GetProperty(SeatEnigmaViewProperty);
+                book = type.GetProperty("ReadingEnigmaBook");
+                try
+                {
+                    pointBook = type.GetMethod("PointEnigmaBook")?.CreateDelegate(
+                        typeof(Func<Ray, bool, string>), component) as Func<Ray, bool, string>;
+                }
+                catch (Exception ex)
+                {
+                    pointBook = null;
+                    Debug.LogWarning("[EnigmaMod] PointEnigmaBook signature mismatch: " + ex.Message);
+                }
+                try
+                {
+                    openBook = type.GetMethod("OpenEnigmaBook")?.CreateDelegate(
+                        typeof(Func<bool, bool>), component) as Func<bool, bool>;
+                }
+                catch (Exception ex)
+                {
+                    openBook = null;
+                    Debug.LogWarning("[EnigmaMod] OpenEnigmaBook signature mismatch: " + ex.Message);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Probes both RadioNavigation endpoints after the desk is installed and flags
+        /// <see cref="Missing"/> once the short startup grace period expires.</summary>
+        internal void ProbeAvailability(Transform deskStool, Transform room, float graceSeconds = 3f)
+        {
+            if (deskStool != null && seat == null && Time.unscaledTime >= nextSeatProbe)
+            {
+                nextSeatProbe = Time.unscaledTime + PadLookupIntervalSeconds;
+                TryBindSeat(deskStool);
+            }
+            bool rebound;
+            ResolvePad(room, out rebound);
+            bool ok = !Incompatible && seat != null && PadActive;
+            if (ok)
+            {
+                firstMissingAt = -1f;
+                Missing = false;
+                return;
+            }
+            if (firstMissingAt < 0f) firstMissingAt = Time.unscaledTime;
+            if (Incompatible || Time.unscaledTime - firstMissingAt >= graceSeconds)
+            {
+                if (!Incompatible) Missing = true;
+                if (!missingWarned)
+                {
+                    missingWarned = true;
+                    Debug.LogWarning(
+                        "[EnigmaMod] RadioNavigation mod is missing or incompatible " +
+                        $"(seat={seat != null}, pad={PadActive}, incompatible={Incompatible}). " +
+                        "The Enigma desk requires RadioNavigation to seat the operator and copy Morse traffic.");
+                }
+            }
         }
 
         /// <summary>True while RadioNavigation's stool seat under
         /// <paramref name="deskStool"/> is in its Enigma view.</summary>
         internal bool IsSeatInEnigmaView(Transform deskStool)
         {
-            if (seat == null)
-            {
-                seatView = null;
-                Transform node = deskStool != null ? deskStool.Find(SeatObjectName) : null;
-                if (node == null) return false;
-                foreach (var component in node.GetComponents<MonoBehaviour>())
-                {
-                    if (component == null || component.GetType().FullName != SeatTypeName) continue;
-                    seat = component;
-                    seatEye = node.Find("RadioDFCamAnchor");
-                    followingDesk = false;
-                    var type = component.GetType();
-                    seatView = type.GetProperty(SeatEnigmaViewProperty);
-                    book = type.GetProperty("ReadingEnigmaBook");
-                    try
-                    {
-                        pointBook = type.GetMethod("PointEnigmaBook")?.CreateDelegate(
-                            typeof(Func<Ray, bool, string>), component) as Func<Ray, bool, string>;
-                    }
-                    catch (Exception ex)
-                    {
-                        pointBook = null;
-                        Debug.LogWarning("[EnigmaMod] PointEnigmaBook signature mismatch: " + ex.Message);
-                    }
-                    try
-                    {
-                        openBook = type.GetMethod("OpenEnigmaBook")?.CreateDelegate(
-                            typeof(Func<bool, bool>), component) as Func<bool, bool>;
-                    }
-                    catch (Exception ex)
-                    {
-                        openBook = null;
-                        Debug.LogWarning("[EnigmaMod] OpenEnigmaBook signature mismatch: " + ex.Message);
-                    }
-                    break;
-                }
-            }
+            if (seat == null) TryBindSeat(deskStool);
             return seat != null && seatView != null && (bool)seatView.GetValue(seat, null);
         }
 

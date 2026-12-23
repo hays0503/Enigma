@@ -65,6 +65,24 @@ namespace EnigmaMod
             data = DecryptionJson.Read(json);
             if (data == null)
             {
+                string bak = path + ".bak";
+                if (File.Exists(bak))
+                {
+                    try
+                    {
+                        var backupData = DecryptionJson.Read(File.ReadAllText(bak));
+                        if (backupData != null && string.Equals(backupData.CampaignId, campaignId, StringComparison.Ordinal))
+                        {
+                            Debug.LogWarning($"{LogTag}.Load: primary '{path}' unreadable; recovered from backup '{bak}'");
+                            data = backupData;
+                            return DecryptionLoadResult.Loaded;
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning($"{LogTag}.Load: failed reading backup '{bak}' ({e.Message})");
+                    }
+                }
                 Debug.LogWarning($"{LogTag}.Load: failed to parse '{path}' (jsonLen={json.Length})");
                 return DecryptionLoadResult.ParseError;
             }
@@ -106,8 +124,8 @@ namespace EnigmaMod
             }
         }
 
-        /// <summary>F5: writes via a temp file + replace, so a crash mid-write can
-        /// never leave a truncated (unparseable) save behind.</summary>
+        /// <summary>F5: writes via a temp file + replace (keeping the previous valid
+        /// save in .bak), so a crash mid-write or later corruption cannot lose progress.</summary>
         internal void Write(DecryptionSaveData data)
         {
             if (!System.IO.Directory.Exists(Directory))
@@ -117,11 +135,18 @@ namespace EnigmaMod
             }
             string path = PathFor(data.CampaignId);
             string tmp = path + ".tmp";
+            string bak = path + ".bak";
+            bool keepBackup = false;
+            if (File.Exists(path))
+            {
+                try { keepBackup = DecryptionJson.Read(File.ReadAllText(path)) != null; }
+                catch { keepBackup = false; }
+            }
             File.WriteAllText(tmp, DecryptionJson.Write(data));
             try
             {
                 if (File.Exists(path))
-                    File.Replace(tmp, path, null);
+                    File.Replace(tmp, path, keepBackup ? bak : null);
                 else
                     File.Move(tmp, path);
             }
@@ -129,6 +154,11 @@ namespace EnigmaMod
             {
                 // Fallback for filesystems where Replace is unsupported.
                 EnigmaLog.Info($"{LogTag}.Write: replace failed ({e.Message}), copying instead");
+                if (keepBackup)
+                {
+                    try { File.Copy(path, bak, true); }
+                    catch { }
+                }
                 File.Copy(tmp, path, true);
                 File.Delete(tmp);
             }
